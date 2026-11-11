@@ -2,6 +2,11 @@
 
 All notable changes to `faltoobot` will be documented in this file.
 
+## Unreleased
+
+### Changed
+- Updated the WhatsApp library (Neonize) to 0.10.0 for the current WhatsApp protocol. Quoted replies in groups are more reliable, and restarts and `faltoobot whatsapp-login` no longer hang while waiting to stop.
+
 ## 7.7.2 — 2026-10-01
 
 ### Fixed
