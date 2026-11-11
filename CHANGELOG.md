@@ -2,7 +2,7 @@
 
 All notable changes to `faltoobot` will be documented in this file.
 
-## Unreleased
+## 7.7.4 — 2026-11-11
 
 ### Fixed
 - Image generation works again with ChatGPT / Codex sign-in. OpenAI's Codex backend stopped running the built-in image tool, so the assistant now calls OpenAI's image service directly, the way Codex does, and can also edit images you send.
