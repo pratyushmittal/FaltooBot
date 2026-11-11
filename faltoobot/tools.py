@@ -6,6 +6,7 @@ from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 
+from openai.types import ImagesResponse
 from openai.types.responses import (
     ResponseInputFile,
     ResponseInputImage,
@@ -14,7 +15,7 @@ from openai.types.responses import (
 
 from faltoobot import images
 from faltoobot.config import build_config
-from faltoobot.gpt_utils import get_openai_client
+from faltoobot.gpt_utils import IMAGE_MODEL, get_openai_client
 from faltoobot.openai_auth import inlines_uploads
 
 MAX_SHELL_OUTPUT = 12_000
@@ -208,3 +209,61 @@ def get_load_image_tool(workspace: Path) -> Callable[[str], Awaitable[ToolOutput
         - image_path: relative or absolute path of the image
     """
     return load_image
+
+
+def get_generate_image_tool(workspace: Path) -> Callable[[str, str], Awaitable[str]]:
+    workspace = workspace.expanduser().resolve()
+
+    async def generate_image(prompt: str, referenced_image_paths: str) -> str:
+        paths = [
+            line.strip() for line in referenced_image_paths.splitlines() if line.strip()
+        ]
+        # comment: "auto" quality gave medium here, while the hosted tool picks high.
+        body: dict[str, object] = {
+            "model": IMAGE_MODEL,
+            "prompt": prompt,
+            "quality": "high",
+        }
+        if paths:
+            body["images"] = [
+                {"image_url": images.inline_image_item(workspace, path).image_url}
+                for path in paths
+            ]
+
+        client = get_openai_client(build_config())
+        try:
+            # comment: the SDK's images.edit sends multipart; Codex's endpoint takes JSON.
+            response = await client.post(
+                "images/edits" if paths else "images/generations",
+                body=body,
+                cast_to=ImagesResponse,
+            )
+        finally:
+            await client.close()
+
+        if not response.data or not response.data[0].b64_json:
+            # comment: an empty result should go back to the model instead of failing silently.
+            return "error: the image service returned no image"
+        path = images.save_generated_image(response.data[0].b64_json, workspace)
+        return images.generated_image_markdown(path)
+
+    # Adapted from Codex's `image_gen.imagegen` description (codex-rs/ext/image-generation).
+    generate_image.__doc__ = """The `generate_image` tool enables image generation from descriptions and editing of existing images based on specific instructions. Use it when:
+
+    - The user requests an image based on a scene description, such as a diagram, portrait, comic, meme, or any other visual.
+    - The user wants to modify an attached or previously generated image with specific changes, including adding or removing elements, altering colors, improving quality/resolution, or transforming the style (e.g., cartoon, oil painting).
+
+    Guidelines:
+    - Leave `referenced_image_paths` empty when generating a brand new image.
+    - For edits, put the local file path of every target image in `referenced_image_paths`.
+    - If you have not seen a local image yet, use `load_image` to inspect it before editing.
+    - If a target image has no local file path, ask the user to attach it again.
+    - Directly generate the image without reconfirmation or clarification unless required images must be attached again.
+    - Always use this tool for image editing unless the user explicitly requests otherwise. Do not use Python for image editing unless specifically instructed.
+    - The image is shown to the user automatically; do not repeat its markdown in your reply.
+
+    Args:
+        - prompt: description of the image to create or the edit to make
+        - referenced_image_paths: newline-separated local paths of images to edit; empty string for a new image
+    """
+    return generate_image

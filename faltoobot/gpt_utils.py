@@ -39,6 +39,7 @@ STRIPPED_MESSAGE_KEYS = {
     STANDALONE_COMPACTION_KEY,
 }
 IMAGE_GENERATION_REPLAY_KEYS = {"id", "result", "status", "type"}
+IMAGE_MODEL = "gpt-image-2.6-sunburst"
 
 ToolOutput: TypeAlias = (
     str | list[ResponseInputText | ResponseInputImage | ResponseInputFile]
@@ -309,11 +310,12 @@ def _cloud_tools(config: Config) -> list[dict[str, Any]]:
             "region": "Lucknow",
         },
     }
-    if uses_openrouter(config):
-        # comment: OpenRouter's image_generation drops Claude's reasoning signature, and
-        # its `openrouter:image_generation` items are not saved like OpenAI's.
+    if uses_openrouter(config) or uses_chatgpt_oauth(config):
+        # comment: OpenRouter's image_generation drops Claude's reasoning signature and
+        # its items are not saved like OpenAI's. Codex leaves hosted image calls stuck at
+        # "generating", so OAuth sessions get the `generate_image` function tool instead.
         return [web_search]
-    return [web_search, {"type": "image_generation", "model": "gpt-image-2.5-sunburst"}]
+    return [web_search, {"type": "image_generation", "model": IMAGE_MODEL}]
 
 
 def _remember_response_event(

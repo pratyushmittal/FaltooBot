@@ -1075,7 +1075,11 @@ async def test_automatic_compaction_restores_coding_guidance(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, chat_key: str
 ) -> None:
     monkeypatch.setattr(sessions, "app_root", lambda: tmp_path / ".faltoobot")
-    monkeypatch.setattr(sessions, "build_config", lambda: SimpleNamespace())
+    monkeypatch.setattr(
+        sessions,
+        "build_config",
+        lambda: SimpleNamespace(openai_model="gpt-5", openai_oauth=""),
+    )
     monkeypatch.setattr(sessions, "get_system_instructions", lambda *_: "system prompt")
     session = sessions.get_session(chat_key=chat_key)
     await sessions.append_user_turn(session, question="Continue working")

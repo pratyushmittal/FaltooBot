@@ -4,6 +4,7 @@ import mimetypes
 from io import BytesIO
 from pathlib import Path
 from typing import TypeAlias
+from uuid import uuid4
 
 from openai import AsyncOpenAI
 from openai.types.responses import ResponseInputImage
@@ -21,6 +22,7 @@ _SUPPORTED_IMAGE_MIME_TYPES = frozenset(
 )
 
 Attachment: TypeAlias = str | Path
+GENERATED_IMAGES_DIR = ".generated-images"
 
 
 def _attachment_path(source: Attachment, workspace: Path) -> Path:
@@ -218,3 +220,16 @@ def inline_image_item(workspace: Path, source: Attachment) -> ResponseInputImage
         image_url=f"data:{mime_type};base64,{encoded}",
         detail="auto",
     )
+
+
+def save_generated_image(result: str, workspace: Path) -> str:
+    images_dir = workspace / GENERATED_IMAGES_DIR
+    images_dir.mkdir(parents=True, exist_ok=True)
+    path = images_dir / f"{uuid4().hex}.png"
+    path.write_bytes(base64.b64decode(result))
+    return path.relative_to(workspace).as_posix()
+
+
+def generated_image_markdown(path: str) -> str:
+    # WhatsApp and faltoochat turn this markdown into an image for the user.
+    return f"![Generated image]({path})"

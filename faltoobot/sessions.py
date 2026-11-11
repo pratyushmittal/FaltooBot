@@ -1,4 +1,3 @@
-import base64
 import hashlib
 import json
 import logging
@@ -14,6 +13,7 @@ from openai import AsyncOpenAI, omit
 from openai.types.responses import (
     Response,
     ResponseCompletedEvent,
+    ResponseFunctionToolCallOutputItem,
     ResponseOutputItem,
     ResponseOutputMessage,
     ResponseOutputText,
@@ -39,12 +39,21 @@ from faltoobot.gpt_utils import (
     get_streaming_reply,
     trim_input,
 )
-from faltoobot.images import inline_image_item, upload_attachment
+from faltoobot.images import (
+    generated_image_markdown,
+    inline_image_item,
+    save_generated_image,
+    upload_attachment,
+)
 from faltoobot.instructions import get_system_instructions
 from faltoobot.openai_auth import inlines_uploads, uses_chatgpt_oauth, uses_openrouter
 from faltoobot.prompts.coding_agent import DEVELOPER_PROMPT
 from faltoobot.skills import get_load_skill_tool
-from faltoobot.tools import get_load_image_tool, get_run_shell_call_tool
+from faltoobot.tools import (
+    get_generate_image_tool,
+    get_load_image_tool,
+    get_run_shell_call_tool,
+)
 from faltoobot.websockets import invalidate_history as invalidate_websocket_history
 from faltoobot.websockets import prewarm as websocket_prewarm
 from faltoobot.websockets import streaming_reply as websocket_streaming_reply
@@ -52,7 +61,6 @@ from faltoobot.websockets import streaming_reply as websocket_streaming_reply
 MESSAGES_FILE = "messages.json"
 LAST_USED_FILE = "last_used"
 WORKSPACE_DIR = "workspace"
-GENERATED_IMAGES_DIR = ".generated-images"
 
 logger = logging.getLogger("faltoobot")
 
@@ -466,14 +474,6 @@ def _output_text(response: Response, output: list[ResponseOutputItem]) -> str:
     return ""
 
 
-def save_generated_image(result: str, workspace: Path) -> str:
-    images_dir = workspace / GENERATED_IMAGES_DIR
-    images_dir.mkdir(parents=True, exist_ok=True)
-    path = images_dir / f"{uuid4().hex}.png"
-    path.write_bytes(base64.b64decode(result))
-    return path.relative_to(workspace).as_posix()
-
-
 def generated_image_developer_message(path: str) -> dict[str, Any]:
     return {
         "type": "message",
@@ -481,7 +481,7 @@ def generated_image_developer_message(path: str) -> dict[str, Any]:
         "content": [
             {
                 "type": "input_text",
-                "text": f"![Generated image]({path})",
+                "text": generated_image_markdown(path),
             }
         ],
     }
@@ -509,7 +509,27 @@ def _append_generated_image_messages(
     for index, path in reversed(saved):
         messages.insert(index + 1, generated_image_developer_message(path))
 
-    return "".join(f"\n\n![Generated image]({path})" for _, path in saved)
+    return "".join(f"\n\n{generated_image_markdown(path)}" for _, path in saved)
+
+
+def _tool_image_markdown(
+    messages: MessageHistory, result: ResponseFunctionToolCallOutputItem
+) -> str:
+    # comment: calls are saved before their outputs; bare fake events have no call id.
+    call = next(
+        (
+            item
+            for item in reversed(messages)
+            if item.get("type") == "function_call"
+            and item.get("call_id") == getattr(result, "call_id", None)
+        ),
+        {},
+    )
+    output = str(result.output)
+    # comment: `generate_image` returns image markdown on success and plain text on errors.
+    if call.get("name") == "generate_image" and output.startswith("!["):
+        return f"\n\n{output}"
+    return ""
 
 
 async def append_user_turn(
@@ -566,7 +586,7 @@ async def append_user_turn(
     return True
 
 
-def _session_tools(messages_json: MessagesJson) -> list[Tool]:
+def _session_tools(messages_json: MessagesJson, config: Config) -> list[Tool]:
     workspace = Path(messages_json["workspace"])
     chat_key = messages_json["chat_key"]
     tools: list[Tool] = [
@@ -579,6 +599,9 @@ def _session_tools(messages_json: MessagesJson) -> list[Tool]:
     )
     if available_skills:
         tools.append(load_skill_tool)
+    if uses_chatgpt_oauth(config):
+        # comment: hosted image_generation is skipped for Codex OAuth in `_cloud_tools`.
+        tools.append(get_generate_image_tool(workspace))
     return tools
 
 
@@ -624,7 +647,7 @@ async def _get_answer_streaming(
     config = build_config()
     messages_json = get_messages(session)
     workspace = Path(messages_json["workspace"])
-    tools = _session_tools(messages_json)
+    tools = _session_tools(messages_json, config)
 
     instructions = get_system_instructions(config, session.chat_key, workspace)
     if messages_json["system_prompt"] != instructions:
@@ -661,6 +684,12 @@ async def _get_answer_streaming(
                     _get_new_message_history(session.chat_key)
                 )
 
+        if event.type == "function_call_output":
+            image_markdown = _tool_image_markdown(
+                messages_json["messages"],
+                cast(ResponseFunctionToolCallOutputItem, event),
+            )
+
         if event.type in {"function_call_output", "response.completed"}:
             set_messages(session, messages_json)
         if image_markdown:
@@ -681,7 +710,8 @@ async def get_answer_streaming(  # noqa: C901
     against: Snapshot | HookDiffScope | None = None,
 ) -> AsyncIterator[StreamingReplyItem | HookEvent]:
     """Stream an answer and repeat while enabled post-response hooks match."""
-    if against is None and not getattr(build_config(), "hook_enabled", False):
+    config = build_config()
+    if against is None and not getattr(config, "hook_enabled", False):
         # Disabled hooks should add no work to the ordinary response path.
         async for event in _get_answer_streaming(session):
             yield event
@@ -711,9 +741,7 @@ async def get_answer_streaming(  # noqa: C901
         instructions = messages_json["system_prompt"]
         # Manual hook commands can run before the first answer initializes the prompt.
         if not instructions:
-            instructions = get_system_instructions(
-                build_config(), session.chat_key, workspace
-            )
+            instructions = get_system_instructions(config, session.chat_key, workspace)
         feedback_messages: list[str] = []
         async for event in run_hooks(
             workspace,
@@ -721,7 +749,7 @@ async def get_answer_streaming(  # noqa: C901
             HookContext(
                 messages=messages_json["messages"],
                 instructions=instructions,
-                tools=_session_tools(messages_json),
+                tools=_session_tools(messages_json, config),
                 prompt_cache_key=messages_json["id"],
                 session_dir=session.session_dir,
             ),
@@ -753,7 +781,7 @@ async def prewarm_openai_websocket(session: Session) -> None:
             config,
             instructions=get_system_instructions(config, session.chat_key, workspace),
             input=messages_json["messages"],
-            tools=_session_tools(messages_json),
+            tools=_session_tools(messages_json, config),
             prompt_cache_key=messages_json["id"],
         )
     except Exception:

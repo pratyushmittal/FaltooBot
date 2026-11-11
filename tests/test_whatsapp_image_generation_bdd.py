@@ -12,6 +12,7 @@ from neonize.utils.jid import build_jid
 from pytest_bdd import given, scenarios, then, when
 
 from faltoobot import sessions
+from faltoobot.images import GENERATED_IMAGES_DIR
 from faltoobot.config import MODEL_OPTIONS, Config, build_config
 from faltoobot.whatsapp import runtime
 
@@ -118,7 +119,7 @@ def receive_cat_image(whatsapp_image_ctx: dict[str, Any]) -> None:
     client = cast(FakeWhatsAppClient, whatsapp_image_ctx["client"])
     event = whatsapp_image_ctx["event"]
     workspace = Path(sessions.get_messages(whatsapp_image_ctx["session"])["workspace"])
-    images = list((workspace / sessions.GENERATED_IMAGES_DIR).glob("*.png"))
+    images = list((workspace / GENERATED_IMAGES_DIR).glob("*.png"))
 
     assert len(images) == 1
     assert images[0].stat().st_size > 0

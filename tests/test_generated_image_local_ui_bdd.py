@@ -11,7 +11,7 @@ from pytest_bdd import given, scenarios, then, when
 from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 from openai.types.responses.response_output_item import ImageGenerationCall
 
-from faltoobot import gpt_utils, sessions
+from faltoobot import gpt_utils, images, sessions
 from faltoobot.gpt_utils import MessageHistory
 
 scenarios("features/generated_image_local_ui.feature")
@@ -20,7 +20,11 @@ scenarios("features/generated_image_local_ui.feature")
 @pytest.fixture
 def image_ui_ctx(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
     monkeypatch.setattr(sessions, "app_root", lambda: tmp_path / ".faltoobot")
-    monkeypatch.setattr(sessions, "build_config", lambda: SimpleNamespace())
+    monkeypatch.setattr(
+        sessions,
+        "build_config",
+        lambda: SimpleNamespace(openai_model="gpt-5", openai_oauth=""),
+    )
     monkeypatch.setattr(
         sessions,
         "get_system_instructions",
@@ -190,7 +194,7 @@ def ask_to_generate_image(image_ui_ctx: dict[str, Any]) -> None:
 @then("the generated image is saved in the workspace")
 def generated_image_is_saved(image_ui_ctx: dict[str, Any]) -> None:
     tmp_path = cast(Path, image_ui_ctx["tmp_path"])
-    saved = list((tmp_path / sessions.GENERATED_IMAGES_DIR).glob("*.png"))
+    saved = list((tmp_path / images.GENERATED_IMAGES_DIR).glob("*.png"))
     (saved_file,) = saved
     assert saved_file.read_bytes()
 
@@ -246,7 +250,7 @@ def chat_history_places_developer_image_after_call(
     tmp_path = cast(Path, image_ui_ctx["tmp_path"])
     saved_paths = {
         path.relative_to(tmp_path).as_posix()
-        for path in (tmp_path / sessions.GENERATED_IMAGES_DIR).glob("*.png")
+        for path in (tmp_path / images.GENERATED_IMAGES_DIR).glob("*.png")
     }
     assert image_count
     assert len(developer_paths) == image_count

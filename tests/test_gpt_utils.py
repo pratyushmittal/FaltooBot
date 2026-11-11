@@ -1227,7 +1227,7 @@ async def test_get_streaming_reply_uses_websocket_incremental_tool_inputs(
     assert websocket.sent[0]["reasoning"] == {"summary": "concise", "effort": "low"}
     assert websocket.sent[0]["tools"][-1] == {
         "type": "image_generation",
-        "model": "gpt-image-2.5-sunburst",
+        "model": "gpt-image-2.6-sunburst",
     }
     assert "stream" not in websocket.sent[0]
     assert "background" not in websocket.sent[0]

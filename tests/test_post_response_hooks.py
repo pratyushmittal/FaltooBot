@@ -513,6 +513,8 @@ def hook_enabled_session_with_one_hook(
             root=hook_bdd.tmp_path,
             bot_name="Faltoo",
             hook_enabled=True,
+            openai_model="gpt-5",
+            openai_oauth="",
         ),
     )
     monkeypatch.setattr(
