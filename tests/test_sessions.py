@@ -1101,3 +1101,26 @@ async def test_automatic_compaction_restores_coding_guidance(
     monkeypatch.setattr(sessions, "_get_streaming_reply", compacting_reply)
     async for _ in sessions._get_answer_streaming(session):
         pass
+
+
+def test_set_messages_drops_prefix_obsoleted_by_auto_compaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("faltoobot.sessions.app_root", lambda: tmp_path / ".faltoobot")
+    session = sessions.get_session(chat_key="code@test")
+    messages_json = sessions.get_messages(session)
+    messages_json["messages"] = [
+        {"type": "message", "role": "user", "content": "obsolete"},
+        {"type": "message", "role": "assistant", "content": "old reply"},
+        {"type": "message", "role": "user", "content": "current turn"},
+        {"type": "compaction", "encrypted_content": "summary"},
+        {"type": "message", "role": "assistant", "content": "current reply"},
+    ]
+
+    sessions.set_messages(session, messages_json)
+
+    assert sessions.get_messages(session)["messages"] == [
+        {"type": "message", "role": "user", "content": "current turn"},
+        {"type": "compaction", "encrypted_content": "summary"},
+        {"type": "message", "role": "assistant", "content": "current reply"},
+    ]

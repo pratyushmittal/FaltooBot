@@ -202,28 +202,30 @@ def _replace_unavailable_upload(value: Any) -> Any:
     return {key: _replace_unavailable_upload(item) for key, item in value.items()}
 
 
+def trim_compacted_prefix(items: MessageHistory) -> MessageHistory:
+    """Drop history made obsolete by the latest automatic compaction item."""
+    for index in range(len(items) - 1, -1, -1):
+        if items[index].get("type") != "compaction":
+            continue
+        if items[index].get(STANDALONE_COMPACTION_KEY):
+            # comment: standalone compact output already replaced the saved history.
+            return items
+
+        # Include the user turn that produced this auto-compaction item.
+        for start in range(index - 1, -1, -1):
+            if items[start].get("role") == "user":
+                return items[start:]
+        # comment: old/corrupt histories may not have a user item before compaction.
+        return items[index:]
+    return items
+
+
 def trim_input(
     items: MessageHistory,
     *,
     replace_unavailable_uploads: bool = False,
 ) -> MessageHistory:
-    # Auto-compaction items can replace history before that turn.
-    for index in range(len(items) - 1, -1, -1):
-        if items[index].get("type") != "compaction":
-            continue
-        if items[index].get(STANDALONE_COMPACTION_KEY):
-            # comment: standalone compact output must be replayed as-is.
-            break
-
-        # Include the user turn that produced this auto-compaction item.
-        for start in range(index - 1, -1, -1):
-            if items[start].get("role") == "user":
-                items = items[start:]
-                break
-        else:
-            # comment: old/corrupt histories may not have a user item before compaction.
-            items = items[index:]
-        break
+    items = trim_compacted_prefix(items)
 
     trimmed_items: MessageHistory = []
     for item in items:

@@ -158,3 +158,53 @@ def test_main_returns_doctor_changes(tmp_path: Path) -> None:
         "doctor:heal-last-used",
         "doctor:heal-function-call-outputs",
     ]
+
+
+def test_prune_compacted_history_prefixes_keeps_replay_window(tmp_path: Path) -> None:
+    config = make_config(tmp_path)
+    messages_path = config.sessions_dir / "code@test" / "session-1" / "messages.json"
+    messages_path.parent.mkdir(parents=True)
+    messages_path.write_text(
+        """{
+  "messages": [
+    {"type": "message", "role": "user", "content": "obsolete"},
+    {"type": "message", "role": "assistant", "content": "old reply"},
+    {"type": "message", "role": "user", "content": "compact this turn"},
+    {"type": "compaction", "encrypted_content": "summary"},
+    {"type": "message", "role": "assistant", "content": "current reply"}
+  ]
+}
+""",
+        encoding="utf-8",
+    )
+    old_mtime = 100
+    os.utime(messages_path, (old_mtime, old_mtime))
+
+    assert doctor.prune_compacted_history_prefixes(config) is True
+    assert messages_path.stat().st_mtime == old_mtime
+    text = messages_path.read_text(encoding="utf-8")
+    assert "obsolete" not in text
+    assert "old reply" not in text
+    assert "compact this turn" in text
+    assert "summary" in text
+    assert "current reply" in text
+    assert doctor.prune_compacted_history_prefixes(config) is False
+
+
+def test_prune_compacted_history_prefixes_ignores_standalone_compaction(
+    tmp_path: Path,
+) -> None:
+    config = make_config(tmp_path)
+    messages_path = config.sessions_dir / "code@test" / "session-1" / "messages.json"
+    messages_path.parent.mkdir(parents=True)
+    original = """{
+  "messages": [
+    {"type": "compaction", "_standalone_compaction": true, "encrypted_content": "summary"},
+    {"type": "message", "role": "user", "content": "new turn"}
+  ]
+}
+"""
+    messages_path.write_text(original, encoding="utf-8")
+
+    assert doctor.prune_compacted_history_prefixes(config) is False
+    assert messages_path.read_text(encoding="utf-8") == original

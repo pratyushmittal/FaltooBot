@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import cast
 
 from faltoobot.config import Config
-from faltoobot.gpt_utils import MessageHistory
+from faltoobot.gpt_utils import MessageHistory, trim_compacted_prefix
 from faltoobot.sessions import (
     LAST_USED_FILE,
     MESSAGES_FILE,
@@ -54,13 +54,28 @@ def heal_last_used_files(config: Config) -> bool:
     return changed
 
 
-def heal_function_call_outputs(config: Config) -> bool:
+def _write_history_preserving_mtime(path: Path, data: object) -> None:
+    stat = path.stat()
+    path.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+
+def _heal_session_histories(
+    config: Config,
+    *,
+    prune_compacted: bool,
+    repair_function_outputs: bool,
+) -> tuple[bool, bool]:
     sessions_dir = config.sessions_dir
     if not sessions_dir.exists():
         # comment: fresh installs do not have histories to heal.
-        return False
+        return False, False
 
-    changed = False
+    pruned = False
+    repaired = False
     for path in sessions_dir.rglob("messages.json"):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -71,23 +86,50 @@ def heal_function_call_outputs(config: Config) -> bool:
         if not isinstance(messages, list):
             # comment: skip old/corrupt session files that are not normal histories.
             continue
-        if not ensure_function_call_outputs(cast(MessageHistory, messages)):
+
+        history = cast(MessageHistory, messages)
+        path_pruned = False
+        path_repaired = False
+        if prune_compacted:
+            trimmed = trim_compacted_prefix(history)
+            if len(trimmed) < len(history):
+                data["messages"] = trimmed
+                history = trimmed
+                path_pruned = True
+        if repair_function_outputs:
+            path_repaired = ensure_function_call_outputs(history)
+        if not path_pruned and not path_repaired:
             continue
 
-        stat = path.stat()
-        path.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-        changed = True
-    return changed
+        _write_history_preserving_mtime(path, data)
+        pruned |= path_pruned
+        repaired |= path_repaired
+    return pruned, repaired
+
+
+def prune_compacted_history_prefixes(config: Config) -> bool:
+    pruned, _ = _heal_session_histories(
+        config, prune_compacted=True, repair_function_outputs=False
+    )
+    return pruned
+
+
+def heal_function_call_outputs(config: Config) -> bool:
+    _, repaired = _heal_session_histories(
+        config, prune_compacted=False, repair_function_outputs=True
+    )
+    return repaired
 
 
 def main(config: Config) -> list[str]:
     changes: list[str] = []
     if heal_last_used_files(config):
         changes.append("doctor:heal-last-used")
-    if heal_function_call_outputs(config):
+    pruned, repaired = _heal_session_histories(
+        config, prune_compacted=True, repair_function_outputs=True
+    )
+    if pruned:
+        changes.append("doctor:prune-compacted-history-prefixes")
+    if repaired:
         changes.append("doctor:heal-function-call-outputs")
     return changes

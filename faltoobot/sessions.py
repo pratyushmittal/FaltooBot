@@ -47,6 +47,7 @@ from faltoobot.gpt_utils import (
     Tool,
     get_openai_client,
     get_streaming_reply,
+    trim_compacted_prefix,
     trim_input,
 )
 from faltoobot.images import inline_image_item, upload_attachment
@@ -473,6 +474,13 @@ async def compact_message_history(session: Session) -> bool:
 
 
 def set_messages(session: Session, messages_json: MessagesJson) -> None:
+    # Persist only the replayable window after automatic compaction. Keeping the
+    # obsolete prefix can otherwise make long-lived histories grow by hundreds of MB.
+    messages = messages_json["messages"]
+    trimmed = trim_compacted_prefix(messages)
+    if trimmed is not messages:
+        # Keep transport aliases synchronized with the persisted replay window.
+        messages[:] = trimmed
     _write_text_atomic(
         session.messages_path,
         json.dumps(messages_json, indent=2, ensure_ascii=False) + "\n",
