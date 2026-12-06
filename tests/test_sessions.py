@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import os
 from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
@@ -143,6 +144,21 @@ def test_get_session_creates_messages_json_and_workspace(
     assert not (
         tmp_path / ".faltoobot" / "sessions" / chat_key / "sessions.json"
     ).exists()
+
+
+def test_get_session_does_not_rewrite_normalized_history(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(sessions, "app_root", lambda: tmp_path / ".faltoobot")
+    session = sessions.get_session(chat_key="code@test", session_id="large")
+    messages_path = session.messages_path
+    original_mtime = 100
+    messages_path.touch()
+    os.utime(messages_path, (original_mtime, original_mtime))
+
+    sessions.get_session(chat_key="code@test", session_id="large")
+
+    assert messages_path.stat().st_mtime == original_mtime
 
 
 def _config(tmp_path: Path) -> SimpleNamespace:

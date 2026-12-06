@@ -236,10 +236,14 @@ def get_session(
     workspace_path.mkdir(parents=True, exist_ok=True)
     # comment: new workspaces should always have AGENTS.md so long-term notes have a stable home.
     (workspace_path / "AGENTS.md").touch(exist_ok=True)
-    _write_text_atomic(
-        messages_path,
-        json.dumps(messages_json, indent=2, ensure_ascii=False) + "\n",
-    )
+    # Opening an already-normalized session must not rewrite its entire history.
+    # Large tool-heavy chats can be hundreds of MB, so an unconditional rewrite
+    # adds avoidable latency, disk wear, and misleading mtime changes.
+    if not messages_path.exists() or messages_json != messages_payload:
+        _write_text_atomic(
+            messages_path,
+            json.dumps(messages_json, indent=2, ensure_ascii=False) + "\n",
+        )
     set_last_used(session)
     return session
 
