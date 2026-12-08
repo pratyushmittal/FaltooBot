@@ -2,6 +2,18 @@
 
 All notable changes to `faltoobot` will be documented in this file.
 
+## 7.8.0 — 2026-12-08
+
+### Fixed
+- WhatsApp now pauses notification delivery when the socket disconnects, batches queued notifications per chat into a single reply on recovery instead of flooding separate messages, and resends unsent replies without repeating the model call.
+- Session histories no longer grow unbounded after auto-compaction or image generation: pre-compaction turns are archived automatically, generated images are stored by workspace path instead of inline base64, and `faltoobot update` cleans up existing bloated histories.
+
+### Changed
+- Session reads and writes now use compact `orjson` serialization off the event loop, and reopening an existing session skips redundant disk parsing and rewrites.
+
+### Removed
+- Removed the experimental post-response hooks feature (`/run-hooks` and `[hooks]` config).
+
 ## 7.7.4 — 2026-11-11
 
 ### Fixed
