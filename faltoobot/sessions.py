@@ -1,13 +1,16 @@
+import asyncio
 import hashlib
-import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, AsyncIterator, TypedDict, cast
+from typing import Any, AsyncIterator, ParamSpec, TypedDict, TypeVar, cast
 from uuid import uuid4
+
+import orjson
 
 from openai import AsyncOpenAI, omit
 from openai.types.responses import (
@@ -20,21 +23,14 @@ from openai.types.responses import (
 )
 from openai.types.responses.response_output_item import ImageGenerationCall
 
-from faltoobot.post_response_hooks import (
-    DEFAULT_MAX_ITERATIONS,
-    HookContext,
-    HookDiffScope,
-    HookEvent,
-    Snapshot,
-    capture_snapshot,
-    run_hooks,
-)
 from faltoobot.config import Config, app_root, build_config
 from faltoobot.gpt_utils import (
+    IMAGE_PATH_KEY,
     MessageHistory,
     STANDALONE_COMPACTION_KEY,
     StreamingReplyItem,
     Tool,
+    get_compaction_start_index,
     get_openai_client,
     get_streaming_reply,
     trim_input,
@@ -133,6 +129,7 @@ def _normalized_messages_json(
     payload: dict[str, Any],
     workspace: Path | None = None,
 ) -> MessagesJson:
+    """Fill defaults for missing session fields and bind the payload to chat_key and session_id."""
     if workspace is None:
         saved_workspace = payload.get("workspace")
         workspace = (
@@ -154,10 +151,17 @@ def _normalized_messages_json(
     }
 
 
-def _write_text_atomic(path: Path, value: str) -> None:
+def write_atomic(path: Path, value: str | bytes | Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(value, Mapping):
+        # comment: compact UTF-8 JSON via orjson cuts file size, peak RAM, and serialization time.
+        raw = orjson.dumps(value) + b"\n"
+    elif isinstance(value, str):
+        raw = value.encode("utf-8")
+    else:
+        raw = value
     temp = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
-    temp.write_text(value, encoding="utf-8")
+    temp.write_bytes(raw)
     temp.replace(path)
 
 
@@ -180,10 +184,14 @@ def _get_last_used_session_id(chat_key: str) -> str | None:
 
 
 def set_last_used(session: Session) -> None:
-    _write_text_atomic(
-        session.chat_root / LAST_USED_FILE,
-        f"{_validate_session_id(session.session_id)}\n",
-    )
+    last_used_path = session.chat_root / LAST_USED_FILE
+    target = f"{_validate_session_id(session.session_id)}\n"
+    try:
+        if last_used_path.read_text(encoding="utf-8") == target:
+            return
+    except OSError:
+        pass
+    write_atomic(last_used_path, target)
 
 
 def get_session(
@@ -198,11 +206,14 @@ def get_session(
     session = Session(chat_key=chat_key, session_id=session_id)
     session_dir = session.session_dir
     messages_path = session.messages_path
+    messages_exists = messages_path.exists()
+    if messages_exists and workspace is None:
+        # comment: existing sessions do not need full JSON parsing just to open them.
+        set_last_used(session)
+        return session
     # comment: load saved state, normalize it, then ensure the workspace and message file exist.
     messages_payload = (
-        json.loads(messages_path.read_text(encoding="utf-8"))
-        if messages_path.exists()
-        else {}
+        orjson.loads(messages_path.read_bytes()) if messages_exists else {}
     )
     messages_json = _normalized_messages_json(
         chat_key,
@@ -216,10 +227,8 @@ def get_session(
     workspace_path.mkdir(parents=True, exist_ok=True)
     # comment: new workspaces should always have AGENTS.md so long-term notes have a stable home.
     (workspace_path / "AGENTS.md").touch(exist_ok=True)
-    _write_text_atomic(
-        messages_path,
-        json.dumps(messages_json, indent=2, ensure_ascii=False) + "\n",
-    )
+    if not messages_exists or messages_payload != messages_json:
+        write_atomic(messages_path, messages_json)
     set_last_used(session)
     return session
 
@@ -272,16 +281,29 @@ def list_sessions(chat_key: str) -> list[dict[str, str]]:
     ]
 
 
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def to_thread(
+    func: Callable[P, R],
+) -> Callable[P, Coroutine[Any, Any, R]]:
+    """Run a blocking function in a worker thread so it does not stall the event loop."""
+
+    @wraps(func)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        return await asyncio.to_thread(func, *args, **kwargs)
+
+    return wrapper
+
+
+@to_thread
 def get_messages(session: Session) -> MessagesJson:
     messages_path = session.messages_path
-    payload = (
-        json.loads(messages_path.read_text(encoding="utf-8"))
-        if messages_path.exists()
-        else {}
-    )
+    payload = orjson.loads(messages_path.read_bytes()) if messages_path.exists() else {}
     if not payload:
         get_session(chat_key=session.chat_key, session_id=session.session_id)
-        payload = json.loads(messages_path.read_text(encoding="utf-8"))
+        payload = orjson.loads(messages_path.read_bytes())
     return _normalized_messages_json(
         session.chat_key,
         session.session_id,
@@ -290,8 +312,8 @@ def get_messages(session: Session) -> MessagesJson:
     )
 
 
-def get_last_usage(session: Session) -> dict[str, Any] | None:
-    for item in reversed(get_messages(session)["messages"]):
+async def get_last_usage(session: Session) -> dict[str, Any] | None:
+    for item in reversed((await get_messages(session))["messages"]):
         if not isinstance(item, dict):
             continue
         usage = item.get("usage")
@@ -342,7 +364,7 @@ async def _compact_codex_history(
 
 async def compact_message_history(session: Session) -> bool:
     config = build_config()
-    messages_json = get_messages(session)
+    messages_json = await get_messages(session)
     if not messages_json["messages"] or messages_json[
         "messages"
     ] == _get_new_message_history(session.chat_key):
@@ -359,6 +381,7 @@ async def compact_message_history(session: Session) -> bool:
     input_items = trim_input(
         messages_json["messages"],
         replace_unavailable_uploads=codex_oauth,
+        workspace=workspace,
     )
     client = get_openai_client(config)
     try:
@@ -397,39 +420,24 @@ async def compact_message_history(session: Session) -> bool:
 
     messages_json["system_prompt"] = instructions
     # comment: create an archive snapshot file before replacing messages.json.
-    _write_text_atomic(
-        session.session_dir / f"messages.archive.{uuid4().hex}.json",
-        json.dumps(messages_json, indent=2, ensure_ascii=False) + "\n",
+    await set_messages(
+        session,
+        messages_json,
+        path=session.session_dir / f"messages.archive.{uuid4().hex}.json",
     )
     messages_json["messages"] = output + _get_new_message_history(session.chat_key)
-    set_messages(session, messages_json)
+    await set_messages(session, messages_json)
     return True
 
 
-def set_messages(session: Session, messages_json: MessagesJson) -> None:
-    _write_text_atomic(
-        session.messages_path,
-        json.dumps(messages_json, indent=2, ensure_ascii=False) + "\n",
-    )
-
-
-def append_developer_message(session: Session, text: str) -> None:
-    text = text.strip()
-    if not text:
-        # Developer instructions must contain an actual directive.
-        raise ValueError("Developer message cannot be empty")
-
-    messages_json = get_messages(session)
-    messages_json["messages"].append(
-        {
-            "type": "message",
-            "role": "developer",
-            "content": [{"type": "input_text", "text": text}],
-            "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
-        }
-    )
-    set_messages(session, messages_json)
-    logger.info("Appended developer message")
+@to_thread
+def set_messages(
+    session: Session,
+    messages_json: MessagesJson,
+    *,
+    path: Path | None = None,
+) -> None:
+    write_atomic(path or session.messages_path, messages_json)
 
 
 async def _upload_attachments(
@@ -505,8 +513,10 @@ def _append_generated_image_messages(
     saved = [
         (index, save_generated_image(result, workspace)) for index, _, result in images
     ]
-    # Insert backwards so earlier indexes remain valid.
+    # Replace inline base64 with the saved file path; insert developer notes backwards.
     for index, path in reversed(saved):
+        messages[index].pop("result", None)
+        messages[index][IMAGE_PATH_KEY] = path
         messages.insert(index + 1, generated_image_developer_message(path))
 
     return "".join(f"\n\n{generated_image_markdown(path)}" for _, path in saved)
@@ -541,7 +551,7 @@ async def append_user_turn(
 ) -> bool:
     config = build_config()
     # comment: load the current session payload and skip fully-duplicate message ids.
-    messages_json = get_messages(session)
+    messages_json = await get_messages(session)
     fresh_message_ids = [
         item for item in message_ids if item not in messages_json["message_ids"]
     ]
@@ -577,7 +587,7 @@ async def append_user_turn(
         }
     )
     messages_json["message_ids"].extend(fresh_message_ids)
-    set_messages(session, messages_json)
+    await set_messages(session, messages_json)
     logger.info(
         "Appended user turn; attachments=%s message_ids=%s",
         len(attachments or ()),
@@ -605,13 +615,14 @@ def _session_tools(messages_json: MessagesJson, config: Config) -> list[Tool]:
     return tools
 
 
-async def _get_streaming_reply(
+async def _get_streaming_reply(  # noqa: PLR0913
     *,
     config: Config,
     instructions: str,
     input: MessageHistory,
     tools: list[Tool],
     prompt_cache_key: str,
+    workspace: Path | None = None,
 ) -> AsyncIterator[StreamingReplyItem]:
     # comment: OpenRouter has no websocket transport, so it always streams over HTTP.
     if (
@@ -625,6 +636,7 @@ async def _get_streaming_reply(
             input=input,
             tools=tools,
             prompt_cache_key=prompt_cache_key,
+            workspace=workspace,
         ):
             yield item
         return
@@ -635,24 +647,25 @@ async def _get_streaming_reply(
         input=input,
         tools=tools,
         prompt_cache_key=prompt_cache_key,
+        workspace=workspace,
     ):
         yield item
 
 
-async def _get_answer_streaming(
+async def get_answer_streaming(
     session: Session,
 ) -> AsyncIterator[StreamingReplyItem]:
-    """Stream one assistant response without running post-response hooks."""
+    """Stream one assistant response and persist updates to messages.json."""
     logger.info("Starting answer stream")
     config = build_config()
-    messages_json = get_messages(session)
+    messages_json = await get_messages(session)
     workspace = Path(messages_json["workspace"])
     tools = _session_tools(messages_json, config)
 
     instructions = get_system_instructions(config, session.chat_key, workspace)
     if messages_json["system_prompt"] != instructions:
         messages_json["system_prompt"] = instructions
-        set_messages(session, messages_json)
+        await set_messages(session, messages_json)
 
     async for event in _get_streaming_reply(
         config=config,
@@ -660,6 +673,7 @@ async def _get_answer_streaming(
         input=messages_json["messages"],
         tools=tools,
         prompt_cache_key=messages_json["id"],
+        workspace=workspace,
     ):
         image_markdown = ""
         if event.type == "response.completed":
@@ -672,16 +686,28 @@ async def _get_answer_streaming(
             image_markdown = _append_generated_image_messages(
                 messages_json["messages"], output, workspace
             )
-            if image_markdown and getattr(config, "openai_websocket", False):
-                # Middle insertions invalidate the websocket's cached history prefix.
+            archived = False
+            # Auto-compaction can discard the original developer message and obsoletes earlier items.
+            if any(item.type == "compaction" for item in output):
+                messages = messages_json["messages"]
+                cut = get_compaction_start_index(messages)
+                if cut > 0:
+                    await set_messages(
+                        session,
+                        {**messages_json, "messages": messages[:cut]},
+                        path=session.session_dir
+                        / f"messages.archive.{uuid4().hex}.json",
+                    )
+                    # comment: mutate in-place so active streaming transports keep the same list reference.
+                    del messages[:cut]
+                    archived = True
+                messages.extend(_get_new_message_history(session.chat_key))
+            if (image_markdown or archived) and getattr(
+                config, "openai_websocket", False
+            ):
+                # Middle insertions or prefix pruning invalidate the websocket's cached history prefix.
                 invalidate_websocket_history(
                     messages_json["id"], len(messages_json["messages"])
-                )
-
-            # Auto-compaction can discard the original developer message.
-            if any(item.type == "compaction" for item in output):
-                messages_json["messages"].extend(
-                    _get_new_message_history(session.chat_key)
                 )
 
         if event.type == "function_call_output":
@@ -691,7 +717,7 @@ async def _get_answer_streaming(
             )
 
         if event.type in {"function_call_output", "response.completed"}:
-            set_messages(session, messages_json)
+            await set_messages(session, messages_json)
         if image_markdown:
             yield cast(
                 StreamingReplyItem,
@@ -705,68 +731,6 @@ async def _get_answer_streaming(
     logger.info("Finished answer stream")
 
 
-async def get_answer_streaming(  # noqa: C901
-    session: Session,
-    against: Snapshot | HookDiffScope | None = None,
-) -> AsyncIterator[StreamingReplyItem | HookEvent]:
-    """Stream an answer and repeat while enabled post-response hooks match."""
-    config = build_config()
-    if against is None and not getattr(config, "hook_enabled", False):
-        # Disabled hooks should add no work to the ordinary response path.
-        async for event in _get_answer_streaming(session):
-            yield event
-        return
-
-    workspace = Path(get_messages(session)["workspace"])
-    iteration = 0
-
-    while True:
-        if against is None:
-            against = await capture_snapshot(workspace)
-            async for event in _get_answer_streaming(session):
-                yield event
-
-        # Repeated hook feedback must not keep the assistant running indefinitely.
-        if iteration >= DEFAULT_MAX_ITERATIONS:
-            text = "Post-response hooks stopped after max iterations"
-            logger.warning(text)
-            yield HookEvent(
-                text=text,
-                hook_name="",
-                status="stopped",
-            )
-            return
-
-        messages_json = get_messages(session)
-        instructions = messages_json["system_prompt"]
-        # Manual hook commands can run before the first answer initializes the prompt.
-        if not instructions:
-            instructions = get_system_instructions(config, session.chat_key, workspace)
-        feedback_messages: list[str] = []
-        async for event in run_hooks(
-            workspace,
-            against,
-            HookContext(
-                messages=messages_json["messages"],
-                instructions=instructions,
-                tools=_session_tools(messages_json, config),
-                prompt_cache_key=messages_json["id"],
-                session_dir=session.session_dir,
-            ),
-        ):
-            if event.status == "feedback":
-                feedback_messages.append(event.text)
-            yield event
-
-        if not feedback_messages:
-            return
-
-        for text in feedback_messages:
-            append_developer_message(session, text)
-        against = None
-        iteration += 1
-
-
 async def prewarm_openai_websocket(session: Session) -> None:
     config = build_config()
     if not getattr(config, "openai_websocket", False):
@@ -774,7 +738,7 @@ async def prewarm_openai_websocket(session: Session) -> None:
     # comment: Only authenticated OpenAI/Codex sessions can prewarm a websocket.
     if uses_openrouter(config) or not (config.openai_api_key or config.openai_oauth):
         return
-    messages_json = get_messages(session)
+    messages_json = await get_messages(session)
     workspace = Path(messages_json["workspace"])
     try:
         await websocket_prewarm(
@@ -783,6 +747,7 @@ async def prewarm_openai_websocket(session: Session) -> None:
             input=messages_json["messages"],
             tools=_session_tools(messages_json, config),
             prompt_cache_key=messages_json["id"],
+            workspace=workspace,
         )
     except Exception:
         logger.exception("OpenAI websocket prewarm failed")

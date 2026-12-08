@@ -27,7 +27,7 @@ from textual.widgets import (
     TextArea,
 )
 
-from faltoobot import notify_queue, post_response_hooks, sessions
+from faltoobot import notify_queue, sessions
 from faltoobot.changelog import available_update_notice, consume_changelog_update
 from faltoobot.config import load_textual_theme, save_textual_theme
 from faltoobot.faltoochat.git import get_workspace_label
@@ -307,7 +307,7 @@ class FaltooChatApp(App[None]):
             self.theme = theme
         self._persist_theme_changes = True
         self.session = session
-        self.workspace = Path(sessions.get_messages(session)["workspace"])
+        self.workspace = session.session_dir / sessions.WORKSPACE_DIR
         self.is_answering = False
         self.active_stream_worker: Worker[None] | None = None
         self._is_polling_notifications = False
@@ -421,10 +421,10 @@ class FaltooChatApp(App[None]):
         self.transcript = self.query_one("#transcript", VerticalScroll)
         self.composer = self.query_one("#composer", Composer)
         self.chat_shell = self.query_one("#chat-shell", ChatShell)
-        self.refresh_terminal_title()
-        self.refresh_composer_title()
         self.query_one("#slash-commands", SlashCommandsOptionList).hide_commands()
         await self.load_recent_messages()
+        self.refresh_terminal_title()
+        self.refresh_composer_title()
         if text := consume_changelog_update():
             await self.transcript.mount(Markdown(text, classes="tool"))
             self.transcript.anchor()
@@ -513,7 +513,8 @@ class FaltooChatApp(App[None]):
         *,
         recent_limit: int | None = None,
     ) -> None:
-        messages_json = sessions.get_messages(self.session)
+        messages_json = await sessions.get_messages(self.session)
+        self.workspace = Path(messages_json["workspace"])
         transcript = self.transcript
         blocks = []
         messages = messages_json["messages"]
@@ -555,17 +556,13 @@ class FaltooChatApp(App[None]):
         await transcript.mount(Markdown(text, classes="answer"))
         transcript.anchor()
 
-    async def _stream_events(
-        self,
-        transcript: VerticalScroll,
-        against: post_response_hooks.HookDiffScope | None = None,
-    ) -> None:
+    async def _stream_events(self, transcript: VerticalScroll) -> None:
         block: Markdown | None = None
         answer_stream: Any | None = None
         raw_text = ""
         transcript.anchor()
 
-        async for event in sessions.get_answer_streaming(self.session, against=against):
+        async for event in sessions.get_answer_streaming(self.session):
             is_new, classes, text = get_event_text(event)
             if not text:
                 if is_new:
@@ -625,17 +622,12 @@ class FaltooChatApp(App[None]):
             attachments=attachments,
         )
 
-    async def _start_streaming(
-        self,
-        transcript: VerticalScroll,
-        *,
-        against: post_response_hooks.HookDiffScope | None = None,
-    ) -> None:
+    async def _start_streaming(self, transcript: VerticalScroll) -> None:
         completed = False
         composer = self.composer
         composer.border_subtitle = "answering · Ctrl+C to stop"
         try:
-            await self._stream_events(transcript, against)
+            await self._stream_events(transcript)
         except asyncio.CancelledError:
             # comment: user/app cancellations leave messages.json unchanged.
             pass
@@ -850,7 +842,7 @@ class Composer(TextArea):
     async def on_paste(self, event: events.Paste) -> None:
         if self.read_only:
             return
-        if path := pasted_image_path(self.app.session, event.text):
+        if path := pasted_image_path(self.app.workspace, event.text):
             event.stop()
             event.prevent_default()
             self.attach_image(path)

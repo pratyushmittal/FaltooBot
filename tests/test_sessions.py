@@ -101,10 +101,11 @@ class FakeClient:
         self.closed = True
 
 
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     "chat_key", ["code@test", "sub-agent@test", "15555550123@s.whatsapp.net"]
 )
-def test_get_session_creates_messages_json_and_workspace(
+async def test_get_session_creates_messages_json_and_workspace(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     chat_key: str,
@@ -112,7 +113,7 @@ def test_get_session_creates_messages_json_and_workspace(
     monkeypatch.setattr(sessions, "app_root", lambda: tmp_path / ".faltoobot")
 
     session = sessions.get_session(chat_key=chat_key)
-    payload = sessions.get_messages(session)
+    payload = await sessions.get_messages(session)
 
     assert isinstance(session, sessions.Session)
     assert payload["id"] == session.session_id
@@ -125,7 +126,7 @@ def test_get_session_creates_messages_json_and_workspace(
     )
     assert payload["messages"] == expected
     reopened = sessions.get_session(chat_key=chat_key, session_id=session.session_id)
-    assert sessions.get_messages(reopened)["messages"] == expected
+    assert (await sessions.get_messages(reopened))["messages"] == expected
     assert payload["message_ids"] == []
     assert Path(payload["workspace"]).is_dir()
     assert (Path(payload["workspace"]) / "AGENTS.md").exists()
@@ -188,7 +189,8 @@ def test_get_dir_chat_key_supports_subagent_prefix(
     )
 
 
-def test_get_session_sets_dir_chat_key_and_last_used(
+@pytest.mark.anyio
+async def test_get_session_sets_dir_chat_key_and_last_used(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -197,7 +199,7 @@ def test_get_session_sets_dir_chat_key_and_last_used(
     chat_key = sessions.get_dir_chat_key(workspace)
 
     session = sessions.get_session(chat_key=chat_key, workspace=workspace)
-    payload = sessions.get_messages(session)
+    payload = await sessions.get_messages(session)
     assert payload["chat_key"] == chat_key
     assert chat_key == (
         f"code@{workspace.resolve().name}-"
@@ -209,7 +211,8 @@ def test_get_session_sets_dir_chat_key_and_last_used(
     assert sessions.get_session(chat_key=chat_key) == session
 
 
-def test_get_session_reads_last_used_session(
+@pytest.mark.anyio
+async def test_get_session_reads_last_used_session(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -222,7 +225,7 @@ def test_get_session_reads_last_used_session(
     assert sessions.get_session(chat_key=chat_key).session_id == "second"
 
     sessions.set_last_used(first)
-    payload = sessions.get_messages(sessions.get_session(chat_key=chat_key))
+    payload = await sessions.get_messages(sessions.get_session(chat_key=chat_key))
 
     assert payload["id"] == first.session_id
 
@@ -243,7 +246,8 @@ def test_get_session_warns_and_picks_any_session_without_last_used(
     assert "Missing last_used for 123@lid" in caplog.text
 
 
-def test_set_session_name_persists_name(
+@pytest.mark.anyio
+async def test_set_session_name_persists_name(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -252,7 +256,7 @@ def test_set_session_name_persists_name(
     old_session_dir = session.session_dir
 
     sessions.set_session_name(session, "Fix flaky tests")
-    payload = sessions.get_messages(session)
+    payload = await sessions.get_messages(session)
 
     assert session.session_id == "Fix flaky tests"
     assert payload["id"] == "Fix flaky tests"
@@ -347,11 +351,11 @@ async def test_get_answer_updates_messages_and_ignores_duplicate_message_id(  # 
     tool_defs: list[Any] = []
 
     async def fake_get_streaming_reply(
-        config: Any,
         instructions: str,
         input: MessageHistory,
         tools: list[Any],
         prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         assert instructions.startswith("system prompt")
         calls.append(list(input))
@@ -392,7 +396,7 @@ async def test_get_answer_updates_messages_and_ignores_duplicate_message_id(  # 
     chat_key = "code@test"
 
     session = sessions.get_session(chat_key=chat_key)
-    workspace = Path(sessions.get_messages(session)["workspace"])
+    workspace = Path((await sessions.get_messages(session))["workspace"])
     (workspace / ".skills").mkdir(parents=True, exist_ok=True)
     (workspace / ".skills" / "pytest-helper.md").write_text(
         "---\ndescription: Write small pytest e2e checks\n---\nAlways keep tests small.\n",
@@ -408,7 +412,7 @@ async def test_get_answer_updates_messages_and_ignores_duplicate_message_id(  # 
         question="Hi again",
         message_id="msg-1",
     )
-    payload = sessions.get_messages(session)
+    payload = await sessions.get_messages(session)
 
     assert answer == "hello"
     assert payload["system_prompt"] == "system prompt"
@@ -517,11 +521,11 @@ async def test_get_answer_exposes_shell_tool_for_whatsapp_chats(
     tool_defs: list[Any] = []
 
     async def fake_get_streaming_reply(
-        config: Any,
         instructions: str,
         input: MessageHistory,
         tools: list[Any],
         prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         tool_defs.extend([get_tools_definition(tool) for tool in tools])
         yield FakeCompletedEvent(
@@ -574,11 +578,11 @@ async def test_get_answer_refreshes_whatsapp_system_prompt(
     seen: list[str] = []
 
     async def fake_get_streaming_reply(
-        config: Any,
         instructions: str,
         input: MessageHistory,
         tools: list[Any],
         prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         seen.append(instructions)
         reply = {
@@ -603,7 +607,7 @@ async def test_get_answer_refreshes_whatsapp_system_prompt(
     assert await run_answer(session=session, question="one") == "ok"
     assert await run_answer(session=session, question="two") == "ok"
 
-    payload = sessions.get_messages(session)
+    payload = await sessions.get_messages(session)
     assert seen == ["old prompt", "new prompt"]
     assert payload["system_prompt"] == "new prompt"
 
@@ -631,11 +635,11 @@ async def test_get_answer_refreshes_system_prompt_snapshot(
     seen: list[str] = []
 
     async def fake_get_streaming_reply(
-        config: Any,
         instructions: str,
         input: MessageHistory,
         tools: list[Any],
         prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         seen.append(instructions)
         reply = {
@@ -660,7 +664,7 @@ async def test_get_answer_refreshes_system_prompt_snapshot(
     assert await run_answer(session=session, question="one") == "ok"
     assert await run_answer(session=session, question="two") == "ok"
 
-    payload = sessions.get_messages(session)
+    payload = await sessions.get_messages(session)
     assert calls["count"] == len(seen)
     assert seen == ["system prompt 1", "system prompt 2"]
     assert payload["system_prompt"] == "system prompt 2"
@@ -712,11 +716,11 @@ async def test_get_answer_uploads_image_attachments(
     monkeypatch.setattr(sessions, "AsyncOpenAI", lambda api_key=None: client)
 
     async def fake_get_streaming_reply(
-        config: Any,
         instructions: str,
         input: MessageHistory,
         tools: list[Any],
         prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         assert instructions.startswith("system prompt")
         if False:
@@ -741,7 +745,7 @@ async def test_get_answer_uploads_image_attachments(
         question=str(case["question"]),
         attachments=attachments,
     )
-    payload = sessions.get_messages(session)
+    payload = await sessions.get_messages(session)
 
     assert answer == ""
     assert len(client.files.calls) == cast(int, case["expected_uploads"])
@@ -870,11 +874,11 @@ async def test_get_answer_uses_inline_images_for_chatgpt_oauth(
     monkeypatch.setattr(sessions, "AsyncOpenAI", lambda api_key=None: client)
 
     async def fake_get_streaming_reply(
-        config: Any,
         instructions: str,
         input: MessageHistory,
         tools: list[Any],
         prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         assert instructions.startswith("system prompt")
         if False:
@@ -894,7 +898,7 @@ async def test_get_answer_uses_inline_images_for_chatgpt_oauth(
         question="Look",
         attachments=[image],
     )
-    payload = sessions.get_messages(session)
+    payload = await sessions.get_messages(session)
 
     assert answer == ""
     assert client.files.calls == []
@@ -902,32 +906,6 @@ async def test_get_answer_uses_inline_images_for_chatgpt_oauth(
     assert payload["messages"][1]["content"][1]["image_url"].startswith(
         "data:image/png;base64,"
     )
-
-
-def test_append_developer_message_persists_instruction(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.setattr(sessions, "app_root", lambda: tmp_path / ".faltoobot")
-    session = sessions.get_session(chat_key="desktop")
-
-    sessions.append_developer_message(session, "Be concise")
-
-    message = sessions.get_messages(session)["messages"][-1]
-    assert message["role"] == "developer"
-    assert message["content"] == [{"type": "input_text", "text": "Be concise"}]
-    assert message["timestamp"]
-
-
-def test_append_developer_message_rejects_empty_text(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    monkeypatch.setattr(sessions, "app_root", lambda: tmp_path / ".faltoobot")
-    session = sessions.get_session(chat_key="desktop")
-
-    with pytest.raises(ValueError, match="empty"):
-        sessions.append_developer_message(session, "  ")
 
 
 @pytest.mark.anyio
@@ -959,8 +937,9 @@ async def test_append_user_turn_appends_user_content_and_message_ids(
         message_ids=["msg-1", "msg-2"],
     )
 
-    assert sessions.get_messages(session)["message_ids"] == ["msg-1", "msg-2"]
-    assert _without_timestamp(sessions.get_messages(session)["messages"]) == [
+    saved = await sessions.get_messages(session)
+    assert saved["message_ids"] == ["msg-1", "msg-2"]
+    assert _without_timestamp(saved["messages"]) == [
         {"type": "message", "role": "developer", "content": DEVELOPER_PROMPT},
         {
             "type": "message",
@@ -1007,11 +986,11 @@ async def test_get_answer_reuses_existing_user_turn(
     calls: list[MessageHistory] = []
 
     async def fake_get_streaming_reply(
-        config: Any,
         instructions: str,
         input: MessageHistory,
         tools: list[Any],
         prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         calls.append(list(input))
         input.append(
@@ -1054,7 +1033,7 @@ async def test_get_answer_reuses_existing_user_turn(
             "content": "Hi",
         },
     ]
-    assert _without_timestamp(sessions.get_messages(session)["messages"]) == [
+    assert _without_timestamp((await sessions.get_messages(session))["messages"]) == [
         {"type": "message", "role": "developer", "content": DEVELOPER_PROMPT},
         {
             "type": "message",
@@ -1094,7 +1073,7 @@ async def test_automatic_compaction_restores_coding_guidance(
             response=SimpleNamespace(output=[SimpleNamespace(type="compaction")]),
         )
         # The transport resumes with guidance already persisted and ready for its next request.
-        assert sessions.get_messages(session)["messages"] == history
+        assert (await sessions.get_messages(session))["messages"] == history
         replay = sessions.trim_input(history)
         expected = sessions._get_new_message_history(chat_key)
         assert [item for item in replay if item.get("role") == "developer"] == expected
@@ -1103,5 +1082,5 @@ async def test_automatic_compaction_restores_coding_guidance(
             assert replay[-1] == expected[0]
 
     monkeypatch.setattr(sessions, "_get_streaming_reply", compacting_reply)
-    async for _ in sessions._get_answer_streaming(session):
+    async for _ in sessions.get_answer_streaming(session):
         pass

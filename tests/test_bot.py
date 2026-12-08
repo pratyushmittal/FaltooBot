@@ -476,7 +476,7 @@ def recording_append_user_turn(calls: list[dict[str, Any]]):
         attachments: list[Path] | None = None,
         message_ids: list[str] | tuple[str, ...] = (),
     ) -> bool:
-        messages_json = get_messages(session)
+        messages_json = await get_messages(session)
         messages_json["messages"].append(
             {
                 "type": "message",
@@ -485,7 +485,7 @@ def recording_append_user_turn(calls: list[dict[str, Any]]):
             }
         )
         messages_json["message_ids"].extend(message_ids)
-        set_messages(session, messages_json)
+        await set_messages(session, messages_json)
         calls.append({"question": question, "attachments": list(attachments or [])})
         return True
 
@@ -793,7 +793,7 @@ async def test_two_person_group_messages_auto_trigger_without_mention(
     client = FakePresenceClient(group_size=2)
 
     async def fake_get_answer(session, **_: object) -> str:
-        messages = get_messages(session)["messages"]
+        messages = (await get_messages(session))["messages"]
         assert messages[-1]["content"] == "[from 15555555555555] hello bot"
         return "Done"
 
@@ -822,7 +822,7 @@ async def test_group_follow_up_mention_sees_other_sender_history(
     seen: list[list[str]] = []
 
     async def fake_get_answer(session, **_: object) -> str:
-        messages = get_messages(session)["messages"]
+        messages = (await get_messages(session))["messages"]
         seen.append(
             [
                 str(message["content"])
@@ -875,7 +875,7 @@ async def test_group_follow_up_mention_sees_earlier_unmentioned_history(
     seen: list[list[str]] = []
 
     async def fake_get_answer(session, **_: object) -> str:
-        messages = get_messages(session)["messages"]
+        messages = (await get_messages(session))["messages"]
         seen.append(
             [
                 str(message["content"])
@@ -1255,7 +1255,7 @@ async def test_process_message_transcribes_voice_notes(
         return "Call mom at 6"
 
     async def fake_get_answer(session, **_: object) -> str:
-        prompts.append(str(get_messages(session)["messages"][-1]["content"]))
+        prompts.append(str((await get_messages(session))["messages"][-1]["content"]))
         return "Done"
 
     monkeypatch.setattr(audio, "transcribe_audio", fake_transcribe_audio)
@@ -1280,7 +1280,7 @@ async def test_process_message_transcribes_voice_notes(
         "The following text is a transcription of that voice note:\n\n"
         "Call mom at 6"
     ]
-    assert get_messages(session)["message_ids"] == [event.Info.ID]
+    assert (await get_messages(session))["message_ids"] == [event.Info.ID]
 
 
 @pytest.mark.anyio
@@ -1293,7 +1293,7 @@ async def test_process_message_includes_reply_quote_text_in_prompt(
     prompts: list[str] = []
 
     async def fake_get_answer(session, **_: object) -> str:
-        prompts.append(str(get_messages(session)["messages"][-1]["content"]))
+        prompts.append(str((await get_messages(session))["messages"][-1]["content"]))
         return "Done"
 
     monkeypatch.setattr(runtime, "get_answer", fake_get_answer)
@@ -1350,7 +1350,7 @@ async def test_process_message_includes_reply_quote_text_for_voice_notes(
         return "Sure, tomorrow morning"
 
     async def fake_get_answer(session, **_: object) -> str:
-        prompts.append(str(get_messages(session)["messages"][-1]["content"]))
+        prompts.append(str((await get_messages(session))["messages"][-1]["content"]))
         return "Done"
 
     monkeypatch.setattr(audio, "transcribe_audio", fake_transcribe_audio)
@@ -1403,7 +1403,7 @@ async def test_process_message_rejects_long_voice_notes(
     assert client.replies == [
         f"Voice note is too long. Keep it under {audio.DEFAULT_AUDIO_MAX_SECONDS} seconds."
     ]
-    assert get_messages(session)["message_ids"] == []
+    assert (await get_messages(session))["message_ids"] == []
 
 
 @pytest.mark.anyio
@@ -1568,7 +1568,7 @@ async def test_process_message_groups_whatsapp_album_images_into_one_turn(
     if case["expected_question"]:
         chat_key = normalize_chat("15555555555555@lid")
         session = get_session(chat_key=chat_key)
-        assert get_messages(session)["message_ids"] == [
+        assert (await get_messages(session))["message_ids"] == [
             str(case["album_id"]),
             "img-1",
             "img-2",
@@ -1625,7 +1625,7 @@ async def test_process_turn_locked_status_reports_version_and_config(
                 "",
                 "Session",
                 f"• session_id={json.dumps(session.session_id)}",
-                f"• workspace={json.dumps(get_messages(session)['workspace'])}",
+                f"• workspace={json.dumps((await get_messages(session))['workspace'])}",
                 "",
                 "Config status",
                 '• openai_api_key="<set>"',
@@ -1639,7 +1639,6 @@ async def test_process_turn_locked_status_reports_version_and_config(
                 '• gemini_gemini_api_key=""',
                 '• gemini_model="gemini-3.1-flash-image-preview"',
                 '• google_places_api_key=""',
-                "• hooks_enabled=false",
                 '• ui_theme=""',
                 (
                     '• browser_binary="/Applications/Google Chrome.app/Contents/MacOS/'
@@ -1667,7 +1666,7 @@ async def test_process_turn_locked_inspect_reports_recent_tool_calls(
 
     monkeypatch.setattr(runtime, "get_answer", fake_get_answer)
     session = get_session(chat_key="15555550123@s.whatsapp.net")
-    messages_json = get_messages(session)
+    messages_json = await get_messages(session)
     messages_json["messages"] = [
         {
             "type": "function_call",
@@ -1681,7 +1680,7 @@ async def test_process_turn_locked_inspect_reports_recent_tool_calls(
     messages_json["messages"].append(
         {"type": "web_search_call", "action": {"query": "latest faltoobot"}}
     )
-    set_messages(session, messages_json)
+    await set_messages(session, messages_json)
     event = fake_event(message_id="inspect-1", text="/inspect")
 
     turn: runtime.Turn = {
@@ -1800,7 +1799,7 @@ async def test_simple_slash_command_with_trailing_text_goes_to_model(
     prompts: list[str] = []
 
     async def fake_get_answer(session, **_: object) -> str:
-        prompts.append(str(get_messages(session)["messages"][-1]["content"]))
+        prompts.append(str((await get_messages(session))["messages"][-1]["content"]))
         return "Done"
 
     monkeypatch.setattr(runtime, "get_answer", fake_get_answer)
@@ -1828,13 +1827,13 @@ async def test_process_message_reset_creates_new_session_for_chat(
     client = FakePresenceClient()
     chat_key = "8960294979@s.whatsapp.net"
     first = get_session(chat_key=chat_key)
-    original = get_messages(first)
+    original = await get_messages(first)
     original["messages"].append({"type": "message", "role": "user", "content": "hi"})
     original["message_ids"] = ["msg-1"]
     (Path(original["workspace"]) / "AGENTS.md").write_text(
         "remember this", encoding="utf-8"
     )
-    set_messages(first, original)
+    await set_messages(first, original)
 
     source = Neonize_pb2.MessageSource(
         Chat=jid("8960294979", "s.whatsapp.net"),
@@ -1858,12 +1857,13 @@ async def test_process_message_reset_creates_new_session_for_chat(
     second = get_session(chat_key=chat_key)
     assert second != first
     assert client.replies == ["Memory cleared for this chat."]
-    assert get_messages(first)["messages"] == [
+    assert (await get_messages(first))["messages"] == [
         {"type": "message", "role": "user", "content": "hi"}
     ]
-    assert get_messages(second)["messages"] == []
-    assert get_messages(second)["message_ids"] == ["msg-1"]
-    assert (Path(get_messages(second)["workspace"]) / "AGENTS.md").read_text(
+    second_payload = await get_messages(second)
+    assert second_payload["messages"] == []
+    assert second_payload["message_ids"] == ["msg-1"]
+    assert (Path(second_payload["workspace"]) / "AGENTS.md").read_text(
         encoding="utf-8"
     ) == "remember this"
 
@@ -2421,7 +2421,7 @@ async def test_process_turn_locked_handles_notification_turn_answers(
     session = get_session(chat_key="15555550123@s.whatsapp.net")
 
     async def fake_get_answer(session, **_: object) -> str:
-        seen["question"] = get_messages(session)["messages"][-1]["content"]
+        seen["question"] = (await get_messages(session))["messages"][-1]["content"]
         return answer
 
     monkeypatch.setattr(runtime, "get_answer", fake_get_answer)
@@ -2481,7 +2481,7 @@ async def test_compact_message_history_replaces_messages_with_compacted_window(
     monkeypatch.setattr("faltoobot.sessions.app_root", lambda: tmp_path / ".faltoobot")
     config = make_config(tmp_path, allowed_chats=set())
     session = get_session(chat_key=chat_key)
-    messages_json = get_messages(session)
+    messages_json = await get_messages(session)
     messages_json["messages"] = [
         {"type": "message", "role": "user", "content": "old"},
         {"type": "compaction", "id": "cmp_1", "encrypted_content": "secret"},
@@ -2499,7 +2499,7 @@ async def test_compact_message_history_replaces_messages_with_compacted_window(
         },
     ]
     messages_json["message_ids"] = ["msg-1"]
-    set_messages(session, messages_json)
+    await set_messages(session, messages_json)
     archived_before_compact = json.loads(
         session.messages_path.read_text(encoding="utf-8")
     )
@@ -2536,7 +2536,7 @@ async def test_compact_message_history_replaces_messages_with_compacted_window(
 
     assert await sessions.compact_message_history(session) is True
 
-    saved = get_messages(session)
+    saved = await get_messages(session)
     assert saved[
         "messages"
     ] == saved_compacted_output + sessions._get_new_message_history(chat_key)
@@ -2574,9 +2574,9 @@ async def test_compact_message_history_uses_response_stream_for_codex_oauth(
     config = make_config(tmp_path, allowed_chats=set())
     config.openai_oauth = "auth.json"
     session = get_session(chat_key=chat_key)
-    messages_json = get_messages(session)
+    messages_json = await get_messages(session)
     messages_json["messages"] = [{"type": "message", "role": "user", "content": "old"}]
-    set_messages(session, messages_json)
+    await set_messages(session, messages_json)
 
     events = [
         SimpleNamespace(
@@ -2600,7 +2600,7 @@ async def test_compact_message_history_uses_response_stream_for_codex_oauth(
     monkeypatch.setattr(sessions, "get_system_instructions", lambda *_: "system prompt")
 
     assert await sessions.compact_message_history(session) is True
-    assert get_messages(session)["messages"] == [
+    assert (await get_messages(session))["messages"] == [
         {
             "type": "compaction",
             "id": "cmp_2",
@@ -2628,11 +2628,11 @@ async def test_compact_message_history_creates_archive_file_per_compaction(
     monkeypatch.setattr("faltoobot.sessions.app_root", lambda: tmp_path / ".faltoobot")
     config = make_config(tmp_path, allowed_chats=set())
     session = get_session(chat_key="15555550123@s.whatsapp.net")
-    messages_json = get_messages(session)
+    messages_json = await get_messages(session)
     messages_json["messages"] = [
         {"type": "message", "role": "user", "content": "old"},
     ]
-    set_messages(session, messages_json)
+    await set_messages(session, messages_json)
 
     raw_outputs = [
         [{"type": "message", "role": "user", "content": "first compact"}],
@@ -2680,7 +2680,7 @@ async def test_compact_message_history_rejects_openrouter_without_changing_histo
     config.openai_model = "anthropic/claude-sonnet-5.5"
     monkeypatch.setattr(sessions, "build_config", lambda: config)
     session = get_session(chat_key="code@test")
-    sessions.append_developer_message(session, "Review this project.")
+    await sessions.append_user_turn(session, question="Review this project.")
     saved = session.messages_path.read_text()
 
     with pytest.raises(
@@ -2701,9 +2701,9 @@ async def test_compact_message_history_skips_empty_sessions(
     session = get_session(chat_key=chat_key)
 
     assert await sessions.compact_message_history(session) is False
-    assert get_messages(session)["messages"] == sessions._get_new_message_history(
-        chat_key
-    )
+    assert (await get_messages(session))[
+        "messages"
+    ] == sessions._get_new_message_history(chat_key)
 
 
 def _set_whatsapp_connected(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2724,6 +2724,8 @@ async def test_start_polling_notifications_claims_and_acks(
         whatsapp_app, "config", make_config(tmp_path, allowed_chats=set())
     )
     monkeypatch.setattr(whatsapp_app, "chat_locks", defaultdict(asyncio.Lock))
+    monkeypatch.setattr(whatsapp_app, "pending_notification_chats", set())
+    monkeypatch.setattr(whatsapp_app, "unsent_replies", {})
     monkeypatch.setattr(whatsapp_app, "notifications_stop", asyncio.Event())
     monkeypatch.setattr(
         whatsapp_app.notify_queue,
@@ -3027,6 +3029,8 @@ async def test_start_polling_global_notification_targets_allowed_chats(
         ),
     )
     monkeypatch.setattr(whatsapp_app, "chat_locks", defaultdict(asyncio.Lock))
+    monkeypatch.setattr(whatsapp_app, "pending_notification_chats", set())
+    monkeypatch.setattr(whatsapp_app, "unsent_replies", {})
     (
         tmp_path / "home" / ".faltoobot" / "sessions" / "19999999999@s.whatsapp.net"
     ).mkdir(parents=True)
@@ -3053,7 +3057,7 @@ async def test_start_polling_global_notification_targets_allowed_chats(
 
     async def fake_process_turn_locked(*args: object, **kwargs: Any) -> None:
         processed.append(Jid2String(cast(runtime.Turn, kwargs["turn"])["chat"]))
-        if len(processed) == expected_targets:
+        if sum(1 for item in processed if item != "ack") == expected_targets:
             whatsapp_app.notifications_stop.set()
 
     monkeypatch.setattr(whatsapp_app, "append_user_turn", fake_store_turn_locked)
@@ -3074,7 +3078,7 @@ async def test_start_polling_global_notification_targets_allowed_chats(
     await whatsapp_app._start_polling_notifications()
 
     assert stored == ["# Background update\n\n## message\nFaltoobot updated"]
-    assert processed == ["15555550123@s.whatsapp.net", "ack"]
+    assert processed == ["ack", "15555550123@s.whatsapp.net"]
 
 
 @pytest.mark.anyio
@@ -3120,6 +3124,8 @@ async def test_start_polling_notification_requeues_failure_and_continues(
         "created_at": "2026-04-05T00:00:00+00:00",
     }
 
+    monkeypatch.setattr(whatsapp_app, "pending_notification_chats", set())
+    monkeypatch.setattr(whatsapp_app, "unsent_replies", {})
     monkeypatch.setattr(whatsapp_app, "notifications_stop", asyncio.Event())
     monkeypatch.setattr(
         whatsapp_app.notify_queue, "recover_processing_notifications", lambda: 0
@@ -3130,14 +3136,14 @@ async def test_start_polling_notification_requeues_failure_and_continues(
         lambda _matches: [(tmp_path / "notify.json", notification)],
     )
 
-    async def fail_process(*_args: object, **_kwargs: object) -> None:
+    async def fail_append(*_args: object, **_kwargs: object) -> bool:
         raise RuntimeError("boom")
 
     def fake_requeue(_path: Path) -> None:
         events.append("requeue")
         whatsapp_app.notifications_stop.set()
 
-    monkeypatch.setattr(whatsapp_app, "_process_notification_for_chat", fail_process)
+    monkeypatch.setattr(whatsapp_app, "_append_notification", fail_append)
     monkeypatch.setattr(whatsapp_app.notify_queue, "requeue_notification", fake_requeue)
     monkeypatch.setattr(
         whatsapp_app.notify_queue,

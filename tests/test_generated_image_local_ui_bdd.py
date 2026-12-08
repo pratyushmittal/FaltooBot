@@ -64,11 +64,8 @@ def faltoochat_session(
     image_call = _image_call(tmp_path)
 
     async def fake_get_streaming_reply(
-        config: Any,
-        instructions: str,
         input: MessageHistory,
-        tools: list[Any],
-        prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         input.extend(
             [
@@ -107,11 +104,8 @@ def faltoochat_session_with_image_only_response(
     image_call = _image_call(tmp_path)
 
     async def fake_get_streaming_reply(
-        config: Any,
-        instructions: str,
         input: MessageHistory,
-        tools: list[Any],
-        prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         input.append(
             {
@@ -143,11 +137,8 @@ def faltoochat_session_with_multiple_images(
     ]
 
     async def fake_get_streaming_reply(
-        config: Any,
-        instructions: str,
         input: MessageHistory,
-        tools: list[Any],
-        prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         input.extend(
             [
@@ -228,7 +219,10 @@ def chat_history_places_developer_image_after_call(
     image_ui_ctx: dict[str, Any],
 ) -> None:
     session = cast(sessions.Session, image_ui_ctx["session"])
-    messages = gpt_utils.trim_input(sessions.get_messages(session)["messages"])
+    tmp_path = cast(Path, image_ui_ctx["tmp_path"])
+    messages = gpt_utils.trim_input(
+        asyncio.run(sessions.get_messages(session))["messages"], workspace=tmp_path
+    )
     image_count = sum(
         1 for item in messages if item.get("type") == "image_generation_call"
     )
@@ -247,7 +241,6 @@ def chat_history_places_developer_image_after_call(
             text.removeprefix("![Generated image](").removesuffix(")")
         )
 
-    tmp_path = cast(Path, image_ui_ctx["tmp_path"])
     saved_paths = {
         path.relative_to(tmp_path).as_posix()
         for path in (tmp_path / images.GENERATED_IMAGES_DIR).glob("*.png")
@@ -262,7 +255,7 @@ def latest_chat_history_item_is_visible_developer_image(
     image_ui_ctx: dict[str, Any],
 ) -> None:
     session = cast(sessions.Session, image_ui_ctx["session"])
-    latest = sessions.get_messages(session)["messages"][-1]
+    latest = asyncio.run(sessions.get_messages(session))["messages"][-1]
     assert latest["role"] == "developer"
     content = latest.get("content")
     assert isinstance(content, list)

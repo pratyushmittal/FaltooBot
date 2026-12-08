@@ -125,8 +125,9 @@ async def test_get_turn_locked_adds_document_metadata_to_user_prompt(
     assert turn["prompt"] == (
         "User has sent a file named report.pdf of 3.2mb (32 pages)."
     )
-    assert (Path(sessions.get_messages(session)["workspace"]) / "report.pdf").exists()
-    assert sessions.get_messages(session)["messages"] == []
+    payload = await sessions.get_messages(session)
+    assert (Path(payload["workspace"]) / "report.pdf").exists()
+    assert payload["messages"] == []
 
 
 def test_message_text_formats_whatsapp_location() -> None:

@@ -114,7 +114,7 @@ def _session(ctx: WebsocketE2E) -> sessions.Session:
 
 
 def _state(ctx: WebsocketE2E) -> websocket_utils.OpenAIWebsocketSession:
-    payload = sessions.get_messages(_session(ctx))
+    payload = _run(ctx, sessions.get_messages(_session(ctx)))
     state = websocket_utils.WEBSOCKET_SESSIONS.get(payload["id"])
     # Prewarm/streaming should cache websocket state by prompt cache key.
     if state is None:
@@ -140,7 +140,7 @@ def _assistant_text(item: dict[str, Any]) -> str:
 
 
 def _latest_assistant_message(ctx: WebsocketE2E) -> str:
-    payload = sessions.get_messages(_session(ctx))
+    payload = _run(ctx, sessions.get_messages(_session(ctx)))
     messages = [
         item
         for item in payload["messages"]
@@ -156,11 +156,13 @@ def _latest_assistant_message(ctx: WebsocketE2E) -> str:
 
 def _append_user_question(ctx: WebsocketE2E, question: str) -> None:
     _run(ctx, sessions.append_user_turn(_session(ctx), question=question))
-    ctx.last_user_index = len(sessions.get_messages(_session(ctx))["messages"]) - 1
+    ctx.last_user_index = (
+        len(_run(ctx, sessions.get_messages(_session(ctx)))["messages"]) - 1
+    )
 
 
 def _usage_after_last_user(ctx: WebsocketE2E) -> dict[str, Any]:
-    messages = sessions.get_messages(_session(ctx))["messages"]
+    messages = _run(ctx, sessions.get_messages(_session(ctx)))["messages"]
     for item in messages[ctx.last_user_index + 1 :]:
         if not isinstance(item, dict) or item.get("role") != "assistant":
             continue
@@ -190,7 +192,7 @@ def _cache_tokens(usage: dict[str, Any]) -> int:
 def _cache_tokens_in_history(ctx: WebsocketE2E) -> list[int]:
     return [
         _cache_tokens(usage)
-        for item in sessions.get_messages(_session(ctx))["messages"]
+        for item in _run(ctx, sessions.get_messages(_session(ctx)))["messages"]
         if isinstance(item, dict)
         for usage in [item.get("usage")]
         if isinstance(usage, dict)

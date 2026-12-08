@@ -5,7 +5,7 @@ from typing import Any, cast
 import pytest
 from textual import events
 
-from faltoobot import post_response_hooks, sessions
+from faltoobot import sessions
 from faltoobot.faltoochat import submit_queue
 from faltoobot.faltoochat.app import (
     AttachmentCheckbox,
@@ -25,7 +25,6 @@ from faltoobot.faltoochat.widgets import (
     TextInputModal,
 )
 from faltoobot.faltoochat.widgets.search_file import SearchFile
-from faltoobot.faltoochat.widgets.telescope import Telescope
 from textual.widgets import Input, Markdown, OptionList, Static, TabbedContent
 
 
@@ -225,7 +224,6 @@ async def test_minchat_shows_slash_command_suggestions(
             "/name — name the current session",
             "/reset — start a fresh session",
             "/resume — resume another session",
-            "/run-hooks — run hooks for git changes",
             "/status — show bot status",
             "/tree — open the current session messages file",
         ]
@@ -347,21 +345,21 @@ async def test_minchat_resume_command_opens_picker_and_switches_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     workspace, app = build_app(tmp_path, monkeypatch)
-    current_messages = sessions.get_messages(app.session)
+    current_messages = await sessions.get_messages(app.session)
     current_messages["messages"] = [
         {"type": "message", "role": "user", "content": "current session"}
     ]
-    sessions.set_messages(app.session, current_messages)
+    await sessions.set_messages(app.session, current_messages)
     target = sessions.get_session(
         chat_key=app.session.chat_key,
         session_id="target-session",
         workspace=workspace,
     )
-    target_messages = sessions.get_messages(target)
+    target_messages = await sessions.get_messages(target)
     target_messages["messages"] = [
         {"type": "message", "role": "user", "content": "resume target"}
     ]
-    sessions.set_messages(target, target_messages)
+    await sessions.set_messages(target, target_messages)
     sessions.set_session_name(target, "Fix flaky tests")
 
     async with app.run_test() as pilot:
@@ -573,64 +571,6 @@ async def test_minchat_enter_applies_highlighted_slash_command(
 
 
 @pytest.mark.anyio
-async def test_minchat_run_hooks_command_streams_selected_scope(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, app = build_app(tmp_path, monkeypatch)
-    seen_hook_runs: list[
-        tuple[sessions.Session, post_response_hooks.HookDiffScope]
-    ] = []
-
-    async def fake_get_answer_streaming(
-        session: sessions.Session,
-        against: post_response_hooks.HookDiffScope | None = None,
-    ):
-        assert against is not None
-        seen_hook_runs.append((session, against))
-        yield post_response_hooks.HookEvent(
-            text="Running post-response hook: Manual",
-            hook_name="Manual",
-            status="running",
-        )
-        yield post_response_hooks.HookEvent(
-            text="Manual: hook triggered",
-            hook_name="Manual",
-            status="triggered",
-        )
-
-    monkeypatch.setattr(
-        sessions,
-        "get_answer_streaming",
-        fake_get_answer_streaming,
-    )
-
-    async with app.run_test() as pilot:
-        await pilot.pause(0)
-        composer = app.query_one("#composer", Composer)
-        composer.focus()
-        composer.load_text("/run-hooks")
-        await composer.action_composer_enter()
-        await wait_for_condition(lambda: isinstance(app.screen, Telescope))
-        await wait_for_condition(lambda: bool(cast(Telescope[Any], app.screen).results))
-        await pilot.press("down", "enter")
-        await pilot.pause(0)
-
-        await wait_for_condition(
-            lambda: any(
-                "Manual: hook triggered" in block._markdown
-                for block in app.transcript.query(Markdown)
-            )
-        )
-
-        blocks = [block._markdown for block in app.transcript.query(Markdown)]
-        assert seen_hook_runs == [
-            (app.session, post_response_hooks.HookDiffScope.UNSTAGED)
-        ]
-        assert "Running post-response hook: Manual" in blocks
-        assert "Manual: hook triggered" in blocks
-
-
-@pytest.mark.anyio
 async def test_minchat_compact_command_compacts_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -691,7 +631,7 @@ async def test_minchat_status_command_shows_config_status_and_last_usage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, app = build_app(tmp_path, monkeypatch)
-    messages_json = sessions.get_messages(app.session)
+    messages_json = await sessions.get_messages(app.session)
     messages_json["messages"] = [
         {
             "type": "message",
@@ -700,7 +640,7 @@ async def test_minchat_status_command_shows_config_status_and_last_usage(
             "usage": {"input_tokens": 1, "output_tokens": 2, "total_tokens": 5},
         }
     ]
-    sessions.set_messages(app.session, messages_json)
+    await sessions.set_messages(app.session, messages_json)
 
     async with app.run_test() as pilot:
         await pilot.pause(0)
@@ -1070,12 +1010,12 @@ async def test_minchat_load_all_button_loads_full_history(
     _, app = build_app(tmp_path, monkeypatch)
     total_messages = 101
     startup_messages = 100
-    messages_json = sessions.get_messages(app.session)
+    messages_json = await sessions.get_messages(app.session)
     messages_json["messages"] = [
         {"type": "message", "role": "user", "content": f"prompt {index}"}
         for index in range(total_messages)
     ]
-    sessions.set_messages(app.session, messages_json)
+    await sessions.set_messages(app.session, messages_json)
 
     async with app.run_test() as pilot:
         await pilot.pause(0)
@@ -1098,7 +1038,9 @@ async def test_minchat_queues_messages_while_streaming(
     seen: list[str] = []
 
     async def fake_get_answer_streaming(session: sessions.Session, **_: Any):
-        question = str(sessions.get_messages(session)["messages"][-1]["content"])
+        question = str(
+            (await sessions.get_messages(session))["messages"][-1]["content"]
+        )
         seen.append(question)
         yield type("Event", (), {"type": "response.output_text.delta", "delta": "hi"})()
         if question == "hello":
@@ -1181,7 +1123,7 @@ async def test_minchat_ctrl_c_cancels_response_and_keeps_queue(
 
         assert str(composer.border_subtitle) == ""
         assert submit_queue.get_queue(app.session)
-        texts = sessions.get_messages(app.session)["messages"]
+        texts = (await sessions.get_messages(app.session))["messages"]
         assert [item["role"] for item in texts] == ["developer", "user"]
 
 
@@ -1453,7 +1395,7 @@ async def test_minchat_shows_retry_when_answer_fails(
         )
         await pilot.pause(0)
 
-    messages = sessions.get_messages(app.session)["messages"]
+    messages = (await sessions.get_messages(app.session))["messages"]
     user_messages = [
         message
         for message in messages

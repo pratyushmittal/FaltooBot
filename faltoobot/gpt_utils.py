@@ -1,9 +1,11 @@
 import asyncio
+import base64
 import inspect
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any, TypeAlias, TypedDict, cast
 
 from openai import AsyncOpenAI, Timeout, omit
@@ -28,6 +30,7 @@ from faltoobot.openai_auth import (
 
 COMPACT_THRESHOLD = 200_000
 STANDALONE_COMPACTION_KEY = "_standalone_compaction"
+IMAGE_PATH_KEY = "_image_path"
 REQUEST_MAX_RETRIES = 4
 STREAM_IDLE_TIMEOUT_SECONDS = 300
 STRIPPED_MESSAGE_KEYS = {
@@ -37,6 +40,7 @@ STRIPPED_MESSAGE_KEYS = {
     "timestamp",
     "usage",
     STANDALONE_COMPACTION_KEY,
+    IMAGE_PATH_KEY,
 }
 IMAGE_GENERATION_REPLAY_KEYS = {"id", "result", "status", "type"}
 IMAGE_MODEL = "gpt-image-2.6-sunburst"
@@ -203,40 +207,73 @@ def _replace_unavailable_upload(value: Any) -> Any:
     return {key: _replace_unavailable_upload(item) for key, item in value.items()}
 
 
-def trim_input(
-    items: MessageHistory,
-    *,
-    replace_unavailable_uploads: bool = False,
-) -> MessageHistory:
+def get_compaction_start_index(items: MessageHistory) -> int:
+    """Return the index where the active post-compaction history starts."""
     # Auto-compaction items can replace history before that turn.
     for index in range(len(items) - 1, -1, -1):
         if items[index].get("type") != "compaction":
             continue
         if items[index].get(STANDALONE_COMPACTION_KEY):
             # comment: standalone compact output must be replayed as-is.
-            break
+            return 0
 
         # Include the user turn that produced this auto-compaction item.
         for start in range(index - 1, -1, -1):
             if items[start].get("role") == "user":
-                items = items[start:]
-                break
-        else:
-            # comment: old/corrupt histories may not have a user item before compaction.
-            items = items[index:]
-        break
+                return start
+        # comment: old/corrupt histories may not have a user item before compaction.
+        return index
+    return 0
+
+
+def _hydrate_image_generation_call(
+    item: MessageItem,
+    workspace: Path | None,
+) -> MessageItem | None:
+    """Return a replay-safe image_generation_call, loading base64 bytes from disk if offloaded."""
+    kept = {
+        key: value for key, value in item.items() if key in IMAGE_GENERATION_REPLAY_KEYS
+    }
+    if kept.get("result"):
+        return kept
+    image_path = item.get(IMAGE_PATH_KEY)
+    if not isinstance(image_path, str) or workspace is None:
+        # Failed or unhydratable image calls cannot be resolved by a store=False backend.
+        return None
+    file_path = Path(image_path)
+    if not file_path.is_absolute():
+        file_path = workspace / file_path
+    if not file_path.is_file():
+        return None
+    kept["result"] = base64.b64encode(file_path.read_bytes()).decode("ascii")
+    return kept
+
+
+def trim_input(
+    items: MessageHistory,
+    *,
+    replace_unavailable_uploads: bool = False,
+    workspace: Path | None = None,
+) -> MessageHistory:
+    """Slice history to the active post-compaction window and prepare items for the API.
+
+    Strips local-only keys, hydrates offloaded generated images from disk, and
+    optionally replaces unavailable uploaded file ids with placeholders.
+    """
+    items = items[get_compaction_start_index(items) :]
 
     trimmed_items: MessageHistory = []
     for item in items:
-        # Failed hosted image calls cannot be resolved by a store=False backend.
-        if item.get("type") == "image_generation_call" and not item.get("result"):
+        if item.get("type") == "image_generation_call":
+            hydrated = _hydrate_image_generation_call(item, workspace)
+            if hydrated is not None:
+                trimmed_items.append(hydrated)
             continue
-        kept_keys = (
-            IMAGE_GENERATION_REPLAY_KEYS
-            if item.get("type") == "image_generation_call"
-            else item.keys() - STRIPPED_MESSAGE_KEYS
-        )
-        trimmed = {key: value for key, value in item.items() if key in kept_keys}
+        trimmed = {
+            key: value
+            for key, value in item.items()
+            if key not in STRIPPED_MESSAGE_KEYS
+        }
         if replace_unavailable_uploads:
             trimmed = _replace_unavailable_upload(trimmed)
         trimmed_items.append(trimmed)
@@ -362,13 +399,14 @@ def _tool_calls_from_response(
     ]
 
 
-async def get_streaming_reply(  # noqa: C901
+async def get_streaming_reply(  # noqa: C901, PLR0913
     config: Config,
     *,
     instructions: str,
     input: MessageHistory,
     tools: list[Tool],
     prompt_cache_key: str | None = None,
+    workspace: Path | None = None,
 ) -> AsyncIterator[StreamingReplyItem]:
     client = get_openai_client(config)
     openrouter = uses_openrouter(config)
@@ -386,6 +424,7 @@ async def get_streaming_reply(  # noqa: C901
                 trim_input(
                     current_input,
                     replace_unavailable_uploads=inlines_uploads(config),
+                    workspace=workspace,
                 ),
             ),
             tools=tool_defs + _cloud_tools(config),

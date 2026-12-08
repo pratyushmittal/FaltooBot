@@ -45,11 +45,8 @@ def faltoochat_session_with_mocked_text_response(
     timestamp_ctx: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def fake_get_streaming_reply(
-        config: Any,
-        instructions: str,
         input: MessageHistory,
-        tools: list[Any],
-        prompt_cache_key: str | None = None,
+        **_kwargs: Any,
     ):
         input.append(
             gpt_utils._to_message_item(

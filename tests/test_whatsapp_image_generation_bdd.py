@@ -118,7 +118,9 @@ def ask_whatsapp_for_cat_image(whatsapp_image_ctx: dict[str, Any]) -> None:
 def receive_cat_image(whatsapp_image_ctx: dict[str, Any]) -> None:
     client = cast(FakeWhatsAppClient, whatsapp_image_ctx["client"])
     event = whatsapp_image_ctx["event"]
-    workspace = Path(sessions.get_messages(whatsapp_image_ctx["session"])["workspace"])
+    workspace = Path(
+        asyncio.run(sessions.get_messages(whatsapp_image_ctx["session"]))["workspace"]
+    )
     images = list((workspace / GENERATED_IMAGES_DIR).glob("*.png"))
 
     assert len(images) == 1

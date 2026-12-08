@@ -1,8 +1,10 @@
-import json
 import os
 from itertools import chain
 from pathlib import Path
 from typing import Any, cast
+from uuid import uuid4
+
+import orjson
 
 from faltoobot.config import (
     Config,
@@ -12,11 +14,12 @@ from faltoobot.config import (
     merge_config,
     render_config,
 )
+from faltoobot.gpt_utils import IMAGE_PATH_KEY, get_compaction_start_index
 from faltoobot.sessions import (
     MESSAGES_FILE,
-    _write_text_atomic,
     generated_image_developer_message,
     save_generated_image,
+    write_atomic,
 )
 
 
@@ -73,17 +76,18 @@ def disable_default_openai_websocket(
     return True
 
 
-def _is_generated_image_message(item: dict[str, Any]) -> bool:
+def _generated_image_message_path(item: dict[str, Any]) -> str | None:
     match item:
         case {"role": "developer", "content": [*parts]}:
-            return any(
-                isinstance(part, dict)
-                and str(part.get("text") or "").startswith(
+            for part in parts:
+                if not isinstance(part, dict):
+                    continue
+                text = str(part.get("text") or "")
+                if text.startswith(
                     "![Generated image](.generated-images/"
-                )
-                for part in parts
-            )
-    return False
+                ) and text.endswith(")"):
+                    return text.removeprefix("![Generated image](").removesuffix(")")
+    return None
 
 
 def _migrated_generated_image_messages(
@@ -96,8 +100,9 @@ def _migrated_generated_image_messages(
         if item.get("type") != "image_generation_call" or not isinstance(result, str):
             continue
         # Re-running migration must not duplicate an adjacent image path message.
-        if index + 1 < len(messages) and _is_generated_image_message(
-            messages[index + 1]
+        if (
+            index + 1 < len(messages)
+            and _generated_image_message_path(messages[index + 1]) is not None
         ):
             continue
         path = save_generated_image(result, workspace)
@@ -116,12 +121,12 @@ def add_generated_image_developer_messages(
         return False
     changed_any = False
     for messages_path in config.sessions_dir.glob(f"*/*/{MESSAGES_FILE}"):
-        text = messages_path.read_text(encoding="utf-8")
-        if "image_generation_call" not in text:
+        raw = messages_path.read_bytes()
+        if b"image_generation_call" not in raw:
             # Histories without generated images need no JSON parsing.
             continue
 
-        payload = cast(dict[str, Any], json.loads(text))
+        payload = cast(dict[str, Any], orjson.loads(raw))
         migrated, changed = _migrated_generated_image_messages(
             cast(list[dict[str, Any]], payload["messages"]),
             Path(cast(str, payload["workspace"])),
@@ -130,10 +135,7 @@ def add_generated_image_developer_messages(
             continue
 
         payload["messages"] = migrated
-        messages_path.write_text(
-            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        write_atomic(messages_path, payload)
         changed_any = True
 
     return changed_any
@@ -152,11 +154,11 @@ def drop_usage_attribution(config: Config) -> bool:
         config.sessions_dir.glob("*/*/messages.archive.*.json"),
     ):
         stat = path.stat()
-        text = path.read_text(encoding="utf-8")
-        if '"attribution"' not in text:
+        raw = path.read_bytes()
+        if b'"attribution"' not in raw:
             # Avoid decoding histories with no attribution data.
             continue
-        payload = json.loads(text)
+        payload = orjson.loads(raw)
         changed = False
         for message in payload["messages"]:
             usage = message.get("usage")
@@ -166,15 +168,97 @@ def drop_usage_attribution(config: Config) -> bool:
         if not changed:
             # The keyword can appear outside usage metadata.
             continue
-        _write_text_atomic(
-            path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-        )
+        write_atomic(path, payload)
         # Keep session ordering and displayed dates unchanged by this cleanup.
         os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
         changed_any = True
 
     # Mark completion only after every file succeeds, so failures can be retried.
-    _write_text_atomic(marker, "")
+    write_atomic(marker, "")
+    return changed_any
+
+
+def _offload_generated_image_results_in_messages(
+    messages: list[dict[str, Any]], workspace: Path
+) -> tuple[list[dict[str, Any]], bool]:
+    migrated: list[dict[str, Any]] = []
+    changed = False
+    skip_next = False
+    for index, item in enumerate(messages):
+        if skip_next:
+            skip_next = False
+            continue
+        result = item.get("result")
+        if item.get("type") != "image_generation_call" or not isinstance(result, str):
+            migrated.append(item)
+            continue
+        next_path = (
+            _generated_image_message_path(messages[index + 1])
+            if index + 1 < len(messages)
+            else None
+        )
+        has_existing_file = bool(next_path and (workspace / next_path).is_file())
+        saved_path = (
+            next_path
+            if has_existing_file and next_path
+            else save_generated_image(result, workspace)
+        )
+        updated = {key: value for key, value in item.items() if key != "result"}
+        updated[IMAGE_PATH_KEY] = saved_path
+        migrated.append(updated)
+        if not has_existing_file:
+            migrated.append(generated_image_developer_message(saved_path))
+            skip_next = next_path is not None
+        changed = True
+    return migrated, changed
+
+
+def compact_session_histories(config: Config) -> bool:
+    """Archive pre-compaction prefixes and offload inline generated image results in one pass."""
+    marker = config.root / "migrations" / "compact-session-histories"
+    if marker.exists():
+        # This cleanup only needs to run once.
+        return False
+
+    changed_any = False
+    for path in config.sessions_dir.glob(f"*/*/{MESSAGES_FILE}"):
+        stat = path.stat()
+        try:
+            raw = path.read_bytes()
+            if b'"compaction"' not in raw and b"image_generation_call" not in raw:
+                continue
+            payload = cast(dict[str, Any], orjson.loads(raw))
+            messages = payload.get("messages")
+            if not isinstance(messages, list):
+                continue
+
+            changed = False
+            cut = get_compaction_start_index(messages)
+            if cut > 0:
+                archive_payload = {**payload, "messages": messages[:cut]}
+                write_atomic(
+                    path.parent / f"messages.archive.{uuid4().hex}.json",
+                    archive_payload,
+                )
+                messages = messages[cut:]
+                changed = True
+
+            workspace_raw = payload.get("workspace")
+            if isinstance(workspace_raw, str):
+                messages, offloaded = _offload_generated_image_results_in_messages(
+                    messages, Path(workspace_raw)
+                )
+                changed = changed or offloaded
+
+            if not changed:
+                continue
+            payload["messages"] = messages
+            write_atomic(path, payload)
+            changed_any = True
+        finally:
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    write_atomic(marker, "")
     return changed_any
 
 
@@ -199,4 +283,6 @@ def main(
         changes.append("migration:add-generated-image-developer-messages")
     if drop_usage_attribution(config):
         changes.append("migration:drop-usage-attribution")
+    if compact_session_histories(config):
+        changes.append("migration:compact-session-histories")
     return changes

@@ -105,8 +105,7 @@ if let image = NSImage(pasteboard: pasteboard),
     return base64.b64decode(data) if result.returncode == 0 and data else None
 
 
-def pasted_image_path(session: sessions.Session, text: str) -> Path | None:
-    workspace = Path(sessions.get_messages(session)["workspace"])
+def pasted_image_path(workspace: Path, text: str) -> Path | None:
     if (path := _resolved_pasted_path(text, workspace)) and _is_image_path(path):
         return path
     return None

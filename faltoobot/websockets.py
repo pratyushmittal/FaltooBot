@@ -4,6 +4,7 @@ import logging
 import ssl
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, cast
 
 import certifi
@@ -285,13 +286,16 @@ async def _prewarm_if_needed(  # noqa: PLR0913
     input: MessageHistory,
     tools: list[FunctionToolParam | dict[str, Any]],
     prompt_cache_key: str,
+    workspace: Path | None = None,
 ) -> None:
     if session.previous_response_id:
         return
 
     replace_unavailable_uploads = uses_chatgpt_oauth(config)
     request_input = trim_input(
-        input, replace_unavailable_uploads=replace_unavailable_uploads
+        input,
+        replace_unavailable_uploads=replace_unavailable_uploads,
+        workspace=workspace,
     )
     logger.info("Starting OpenAI websocket prewarm; input_items=%s", len(request_input))
 
@@ -330,7 +334,9 @@ async def _prewarm_if_needed(  # noqa: PLR0913
             if _heal_history_for_websocket_retry(input, exc):
                 # comment: retry must use the smaller inline image history.
                 request_input = trim_input(
-                    input, replace_unavailable_uploads=replace_unavailable_uploads
+                    input,
+                    replace_unavailable_uploads=replace_unavailable_uploads,
+                    workspace=workspace,
                 )
             if attempt < WEBSOCKET_PREWARM_RETRIES:
                 logger.warning(
@@ -356,6 +362,7 @@ def _current_input(
     session: OpenAIWebsocketSession,
     *,
     replace_unavailable_uploads: bool,
+    workspace: Path | None = None,
 ) -> MessageHistory:
     if session.input_index > len(input):
         # comment: stale websocket state must go through the prewarm gate again.
@@ -363,6 +370,7 @@ def _current_input(
     return trim_input(
         input[session.input_index :],
         replace_unavailable_uploads=replace_unavailable_uploads,
+        workspace=workspace,
     )
 
 
@@ -403,6 +411,7 @@ async def prewarm(  # noqa: PLR0913
     input: MessageHistory,
     tools: list[Tool],
     prompt_cache_key: str,
+    workspace: Path | None = None,
 ) -> OpenAIWebsocketSession:
     session = WEBSOCKET_SESSIONS.setdefault(prompt_cache_key, OpenAIWebsocketSession())
     async with session.lock:
@@ -416,6 +425,7 @@ async def prewarm(  # noqa: PLR0913
             input=input,
             tools=[get_tools_definition(tool) for tool in tools] + _cloud_tools(config),
             prompt_cache_key=prompt_cache_key,
+            workspace=workspace,
         )
         if not session.previous_response_id:
             # comment: streaming must only enter through a successful prewarm.
@@ -461,13 +471,14 @@ async def _prepare_retry(session: OpenAIWebsocketSession, exc: Exception) -> Non
     await asyncio.sleep(min(0.2 * (2 ** (session.stream_retry_count - 1)), 5.0))
 
 
-async def streaming_reply(  # noqa: C901
+async def streaming_reply(  # noqa: C901, PLR0913
     config: Config,
     *,
     instructions: str,
     input: MessageHistory,
     tools: list[Tool],
     prompt_cache_key: str,
+    workspace: Path | None = None,
 ) -> AsyncIterator[StreamingReplyItem]:
     tools_payload = [get_tools_definition(tool) for tool in tools] + _cloud_tools(
         config
@@ -478,6 +489,7 @@ async def streaming_reply(  # noqa: C901
         input=input,
         tools=tools,
         prompt_cache_key=prompt_cache_key,
+        workspace=workspace,
     )
     tools_by_name = {_callable_name(tool): tool for tool in tools}
     replace_unavailable_uploads = uses_chatgpt_oauth(config)
@@ -490,6 +502,7 @@ async def streaming_reply(  # noqa: C901
                     input,
                     session,
                     replace_unavailable_uploads=replace_unavailable_uploads,
+                    workspace=workspace,
                 )
                 payload = _get_payload(
                     config,
@@ -535,5 +548,6 @@ async def streaming_reply(  # noqa: C901
             input=input,
             tools=tools,
             prompt_cache_key=prompt_cache_key,
+            workspace=workspace,
         ):
             yield item

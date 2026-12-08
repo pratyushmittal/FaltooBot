@@ -420,7 +420,7 @@ async def _handle_slash_command(
         await client.reply_message(
             config_status_text(
                 config,
-                get_last_usage(session),
+                await get_last_usage(session),
                 session_id=session.session_id,
                 workspace=messages_json["workspace"],
             ),
@@ -435,7 +435,7 @@ async def _handle_slash_command(
         )
     elif command == "/reset":
         reset_session = get_session(chat_key=session.chat_key, session_id=str(uuid4()))
-        reset_messages_json = get_messages(reset_session)
+        reset_messages_json = await get_messages(reset_session)
         old_agents = Path(messages_json["workspace"]) / "AGENTS.md"
         new_agents = Path(reset_messages_json["workspace"]) / "AGENTS.md"
         if old_agents.is_file():
@@ -444,7 +444,7 @@ async def _handle_slash_command(
                 old_agents.read_text(encoding="utf-8"), encoding="utf-8"
             )
         reset_messages_json["message_ids"] = list(messages_json["message_ids"])
-        set_messages(reset_session, reset_messages_json)
+        await set_messages(reset_session, reset_messages_json)
         await client.reply_message("Memory cleared for this chat.", event)
 
 
@@ -467,6 +467,24 @@ TRANSIENT_ANSWER_ERROR_TEXT = (
     "incomplete chunked read",
     "peer closed connection",
 )
+
+
+DISCONNECTED_SEND_ERROR_TEXT = (
+    "websocket not connected",
+    "socket is closed",
+    "broken pipe",
+    "connection reset",
+)
+
+
+def is_disconnected_send_error(exc: BaseException) -> bool:
+    current: BaseException | None = exc
+    while current is not None:
+        message = str(current).lower()
+        if any(text in message for text in DISCONNECTED_SEND_ERROR_TEXT):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 def _is_transient_answer_error(exc: BaseException) -> bool:
@@ -517,13 +535,14 @@ async def process_turn_locked(
     *,
     config: Config,
     turn: "Turn",
+    unsent_replies: dict[str, tuple[str, Path]] | None = None,
 ) -> None:
     """Process one already-stored turn while the per-chat lock is held."""
     event = turn["event"]
     chat = turn["chat"]
     prompt = turn["prompt"]
     attachments = turn["attachments"]
-    messages_json = get_messages(session)
+    messages_json = await get_messages(session)
     if event is not None and not attachments and get_slash_command(prompt):
         await _handle_slash_command(
             client,
@@ -537,33 +556,49 @@ async def process_turn_locked(
 
     typing_stop = asyncio.Event()
     typing_task = asyncio.create_task(keep_chat_typing(client, chat, typing_stop))
+    reply_text = ""
+    is_error_reply = False
     try:
-        answer = await _get_answer_with_retry(session)
-        if answer and answer.strip() != "[noreply]":
+        try:
+            answer = await _get_answer_with_retry(session)
+            if answer and answer.strip() != "[noreply]":
+                reply_text = answer
+        except asyncio.CancelledError:
             await send_text(
-                client, chat=chat, text=answer, event=event, workspace=workspace
+                client,
+                chat=chat,
+                text="interrupted by user",
+                event=event,
+                workspace=workspace,
             )
-    except asyncio.CancelledError:
-        await send_text(
-            client,
-            chat=chat,
-            text="interrupted by user",
-            event=event,
-            workspace=workspace,
-        )
-        raise
-    except Exception as exc:
-        logger.exception(
-            "Failed to handle message %s",
-            event.Info.ID if event is not None else "<notify>",
-        )
-        await send_text(
-            client,
-            chat=chat,
-            text=f"Sorry, that failed: {exc}",
-            event=event,
-            workspace=workspace,
-        )
+            raise
+        except Exception as exc:
+            logger.exception(
+                "Failed to handle message %s",
+                event.Info.ID if event is not None else "<notify>",
+            )
+            reply_text = f"Sorry, that failed: {exc}"
+            is_error_reply = True
+
+        if reply_text:
+            try:
+                await send_text(
+                    client,
+                    chat=chat,
+                    text=reply_text,
+                    event=event,
+                    workspace=workspace,
+                )
+            except Exception as send_exc:
+                if not is_error_reply and unsent_replies is not None:
+                    unsent_replies[session.chat_key] = (reply_text, workspace)
+                if (
+                    not is_error_reply
+                    or event is None
+                    or is_disconnected_send_error(send_exc)
+                ):
+                    raise
+                logger.warning("Failed to send error reply: %s", send_exc)
     finally:
         typing_stop.set()
         await typing_task
@@ -1061,7 +1096,7 @@ async def get_turn_locked(  # noqa: C901, PLR0911, PLR0912, PLR0915
     ):
         return None
 
-    workspace = Path(get_messages(session)["workspace"])
+    workspace = Path((await get_messages(session))["workspace"])
     audio = get_audio(event)
     image_message = message.HasField("imageMessage")
     document = _document_message(message)

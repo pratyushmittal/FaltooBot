@@ -101,7 +101,7 @@ async def test_minchat_streams_ls_and_follow_up_e2e(
         await asyncio.wait_for(wait_for_idle(app), timeout=30)
         await pilot.pause(0)
 
-        first_payload = sessions.get_messages(app.session)
+        first_payload = await sessions.get_messages(app.session)
         first_items = [
             item for item in first_payload["messages"] if isinstance(item, dict)
         ]
@@ -125,7 +125,7 @@ async def test_minchat_streams_ls_and_follow_up_e2e(
         await asyncio.wait_for(wait_for_idle(app), timeout=30)
         await pilot.pause(0)
 
-        second_payload = sessions.get_messages(app.session)
+        second_payload = await sessions.get_messages(app.session)
         second_items = [
             item for item in second_payload["messages"] if isinstance(item, dict)
         ]
@@ -187,7 +187,7 @@ async def test_minchat_loads_local_skill_e2e(
         await asyncio.wait_for(wait_for_idle(app), timeout=30)
         await pilot.pause(0)
 
-        payload = sessions.get_messages(app.session)
+        payload = await sessions.get_messages(app.session)
         items = [item for item in payload["messages"] if isinstance(item, dict)]
         assert any(
             item.get("type") == "function_call"

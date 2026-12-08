@@ -2,6 +2,7 @@ import asyncio
 import logging
 import signal
 from collections import defaultdict
+from pathlib import Path
 from typing import Any
 
 from neonize.aioze.client import NewAClient
@@ -40,9 +41,19 @@ tasks: set[asyncio.Task[Any]] = set()
 chat_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 debounce_timers: dict[str, asyncio.TimerHandle] = {}
 pending_albums: dict[str, runtime.PendingAlbum] = {}
+pending_notification_chats: set[str] = set()
+unsent_replies: dict[str, tuple[str, Path]] = {}
 notifications_stop = asyncio.Event()
 whatsapp_connected = asyncio.Event()
 _allowlists_config_marker: tuple[str, int] | None = None
+
+
+def _clear_connected_if_disconnected(exc: BaseException) -> bool:
+    if not runtime.is_disconnected_send_error(exc):
+        return False
+    # comment: wait for ConnectedEv instead of spinning against a closed socket.
+    whatsapp_connected.clear()
+    return True
 
 
 def _refresh_bot_allowlists() -> None:
@@ -72,37 +83,62 @@ async def on_exit() -> None:
     await client.stop()
 
 
-async def _process_notification_for_chat(
+async def _append_notification(
     chat_key: str, notification: notify_queue.Notification
-) -> None:
+) -> bool:
+    async with chat_locks[chat_key]:
+        session = get_session(chat_key=chat_key)
+        return await append_user_turn(
+            session,
+            question=notify_queue.format_notification_message(notification),
+            message_ids=[notification["id"]],
+        )
+
+
+async def _deliver_chat_notifications(chat_key: str) -> None:
     user, server = chat_key.split("@", 1)
     # comment: notify-queue items only store the string chat key. We rebuild the
     # JID object here because typing presence and the final reply both need it.
     chat_jid = build_jid(user, server)
     async with chat_locks[chat_key]:
+        if cached := unsent_replies.get(chat_key):
+            reply_text, workspace = cached
+            await runtime.send_text(
+                client,
+                chat=chat_jid,
+                text=reply_text,
+                event=None,
+                workspace=workspace,
+            )
+            unsent_replies.pop(chat_key, None)
+
+        if chat_key not in pending_notification_chats:
+            return
+
         session = get_session(chat_key=chat_key)
         turn: runtime.Turn = {
             "event": None,
             "chat": chat_jid,
-            "message_ids": [notification["id"]],
-            "prompt": notify_queue.format_notification_message(notification),
+            "message_ids": [],
+            "prompt": "",
             "quoted_message_text": "",
             "attachments": [],
             "audio": None,
         }
-        stored = await append_user_turn(
-            session,
-            question=turn["prompt"],
-            attachments=turn["attachments"] or None,
-            message_ids=turn["message_ids"],
-        )
-        if stored:
+        try:
             await runtime.process_turn_locked(
                 client,
                 session,
                 config=config,
                 turn=turn,
+                unsent_replies=unsent_replies,
             )
+        except Exception:
+            if chat_key in unsent_replies:
+                # comment: LLM already replied and saved to history; only resend is left.
+                pending_notification_chats.discard(chat_key)
+            raise
+        pending_notification_chats.discard(chat_key)
 
 
 async def _wait_for_whatsapp_connection() -> bool:
@@ -125,6 +161,32 @@ async def _wait_for_whatsapp_connection() -> bool:
     return connected_task in done and whatsapp_connected.is_set()
 
 
+async def _claim_and_append_notifications() -> None:
+    for path, notification in notify_queue.claim_notifications(
+        lambda item: (
+            item["chat_key"] == "global"
+            or item["chat_key"].endswith(("@lid", "@s.whatsapp.net", "@g.us"))
+        )
+    ):
+        try:
+            targets = (
+                sorted(config.allowed_chats)
+                if notification["chat_key"] == "global"
+                else [notification["chat_key"]]
+            )
+            for chat_key in targets:
+                if await _append_notification(chat_key, notification):
+                    pending_notification_chats.add(chat_key)
+        except Exception:
+            logger.exception(
+                "Notify-queue item %s failed to append; requeueing",
+                notification.get("id", path.name),
+            )
+            notify_queue.requeue_notification(path)
+            continue
+        notify_queue.ack_notification(path)
+
+
 async def _start_polling_notifications() -> None:
     recovered = notify_queue.recover_processing_notifications()
     if recovered:
@@ -133,26 +195,15 @@ async def _start_polling_notifications() -> None:
     while not notifications_stop.is_set():
         if not await _wait_for_whatsapp_connection():
             break
-        for path, notification in notify_queue.claim_notifications(
-            lambda item: (
-                item["chat_key"] == "global"
-                or item["chat_key"].endswith(("@lid", "@s.whatsapp.net", "@g.us"))
-            )
-        ):
+        await _claim_and_append_notifications()
+
+        for chat_key in sorted(pending_notification_chats | unsent_replies.keys()):
             try:
-                targets = [notification["chat_key"]]
-                if notification["chat_key"] == "global":
-                    targets = sorted(config.allowed_chats)
-                for chat_key in targets:
-                    await _process_notification_for_chat(chat_key, notification)
-            except Exception:
-                logger.exception(
-                    "Notify-queue item %s failed; requeueing",
-                    notification.get("id", path.name),
-                )
-                notify_queue.requeue_notification(path)
-                continue
-            notify_queue.ack_notification(path)
+                await _deliver_chat_notifications(chat_key)
+            except Exception as exc:
+                logger.exception("Failed to deliver notifications for %s", chat_key)
+                if _clear_connected_if_disconnected(exc):
+                    break
         try:
             await asyncio.wait_for(notifications_stop.wait(), timeout=1.0)
         except TimeoutError:
@@ -196,12 +247,22 @@ async def _handle_debounce_timer(
 ) -> None:
     async with chat_locks[chat_key]:
         session = get_session(chat_key=chat_key)
-        await runtime.process_turn_locked(
-            current_client,
-            session,
-            config=config,
-            turn=turn,
-        )
+        try:
+            await runtime.process_turn_locked(
+                current_client,
+                session,
+                config=config,
+                turn=turn,
+                unsent_replies=unsent_replies,
+            )
+        except Exception as exc:
+            if chat_key in unsent_replies:
+                pending_notification_chats.discard(chat_key)
+            if _clear_connected_if_disconnected(exc):
+                logger.warning("WhatsApp send failed on disconnected socket: %s", exc)
+                return
+            raise
+        pending_notification_chats.discard(chat_key)
 
 
 async def _handle_message(current_client: NewAClient, event: MessageEv) -> None:
@@ -271,6 +332,8 @@ async def main(this_config: Config | None = None) -> None:
         chat_locks, \
         debounce_timers, \
         pending_albums, \
+        pending_notification_chats, \
+        unsent_replies, \
         notifications_stop, \
         whatsapp_connected
 
@@ -280,6 +343,8 @@ async def main(this_config: Config | None = None) -> None:
     chat_locks = defaultdict(asyncio.Lock)
     debounce_timers = {}
     pending_albums = {}
+    pending_notification_chats = set()
+    unsent_replies = {}
     notifications_stop = asyncio.Event()
     whatsapp_connected = asyncio.Event()
     notify_task = asyncio.create_task(_start_polling_notifications())

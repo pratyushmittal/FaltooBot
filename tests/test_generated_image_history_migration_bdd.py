@@ -36,6 +36,10 @@ def migration_ctx(tmp_path: Path) -> dict[str, Any]:
         bot_name="Faltoo",
         browser_binary="",
     )
+    # Isolate the 7.5.0 migration scenarios from later one-time history compaction.
+    marker = root / "migrations" / "compact-session-histories"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("", encoding="utf-8")
     return {
         "config": config,
         "workspace": tmp_path / "workspace",
