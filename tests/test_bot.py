@@ -3295,3 +3295,40 @@ def pending_response_outcome(stop_bdd: SimpleNamespace, outcome: str) -> None:
     assert stop_bdd.client.replies == (
         ["Stopping response...", "Stopped."] if cancelled else []
     )
+
+
+@pytest.mark.anyio
+async def test_notification_polling_survives_fleeting_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    waiting = asyncio.Event()
+
+    class Connection(asyncio.Event):
+        async def wait(self) -> bool:
+            waiting.set()
+            return await super().wait()
+
+    connected = Connection()
+    stop = asyncio.Event()
+    monkeypatch.setattr(whatsapp_app, "whatsapp_connected", connected)
+    monkeypatch.setattr(whatsapp_app, "notifications_stop", stop)
+    monkeypatch.setattr(
+        whatsapp_app.notify_queue, "recover_processing_notifications", lambda: 0
+    )
+    claims: list[bool] = []
+
+    def claim(_matches: object) -> list[object]:
+        claims.append(connected.is_set())
+        stop.set()
+        return []
+
+    monkeypatch.setattr(whatsapp_app.notify_queue, "claim_notifications", claim)
+    poller = asyncio.create_task(whatsapp_app._start_polling_notifications())
+    await asyncio.wait_for(waiting.wait(), timeout=1)
+    waiting.clear()
+    connected.set()
+    connected.clear()
+    await asyncio.wait_for(waiting.wait(), timeout=1)
+    connected.set()
+    await asyncio.wait_for(poller, timeout=1)
+    assert claims == [True]
