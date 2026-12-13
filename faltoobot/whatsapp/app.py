@@ -187,7 +187,8 @@ async def _start_polling_notifications() -> None:
         logger.warning("Recovered %s stale notify-queue item(s)", recovered)
     while not notifications_stop.is_set():
         if not await _wait_for_whatsapp_connection():
-            break
+            # A brief reconnect may clear before we wake. Only shutdown ends polling.
+            continue
         for path, notification in notify_queue.claim_notifications(
             lambda item: (
                 item["chat_key"] == "global"
