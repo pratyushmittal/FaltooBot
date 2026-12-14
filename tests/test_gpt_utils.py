@@ -288,7 +288,6 @@ async def test_get_streaming_reply_recurses_for_tool_calls(
                         item_id="fc_1",
                         output_index=1,
                         sequence_number=7,
-                        name="greet",
                         arguments='{"name":"Faltoobot"}',
                     ),
                     ResponseOutputItemDoneEvent(

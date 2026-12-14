@@ -18,6 +18,7 @@ from openai.types.responses import (
     ResponseInputText,
     ResponseOutputItem,
     ResponsesServerEvent,
+    ResponseStreamEvent,
 )
 
 from faltoobot.config import Config
@@ -51,9 +52,8 @@ ToolOutput: TypeAlias = (
 Tool: TypeAlias = Callable[..., ToolOutput] | Callable[..., Awaitable[ToolOutput]]
 MessageItem: TypeAlias = dict[str, Any]
 MessageHistory: TypeAlias = list[MessageItem]
-StreamingReplyItem: TypeAlias = (
-    ResponsesServerEvent | ResponseFunctionToolCallOutputItem
-)
+ResponseEvent: TypeAlias = ResponseStreamEvent | ResponsesServerEvent
+StreamingReplyItem: TypeAlias = ResponseEvent | ResponseFunctionToolCallOutputItem
 
 
 class FunctionToolCallItem(TypedDict):
@@ -356,7 +356,7 @@ def _cloud_tools(config: Config) -> list[dict[str, Any]]:
 
 
 def _remember_response_event(
-    event: ResponsesServerEvent,
+    event: ResponseEvent,
     response_output: list[ResponseOutputItem],
 ) -> str | None:
     """Update collected output items and return response id on completion."""
@@ -379,7 +379,7 @@ def _remember_response_event(
 
 
 def _tool_calls_from_response(
-    last_event: ResponsesServerEvent | None,
+    last_event: ResponseEvent | None,
     response_output: list[ResponseOutputItem],
 ) -> list[FunctionToolCallItem]:
     # https://developers.openai.com/api/reference/resources/responses/streaming-events#response.completed

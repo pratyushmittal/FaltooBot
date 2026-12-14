@@ -21,6 +21,7 @@ from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
     LocationMessage,
     Message,
     MessageAssociation,
+    VideoMessage,
 )
 from neonize.utils.enum import ChatPresence, ChatPresenceMedia
 from neonize.utils.jid import Jid2String
@@ -59,6 +60,13 @@ IMAGE_SUFFIXES = {
     "image/gif": ".gif",
     "image/webp": ".webp",
     "image/bmp": ".bmp",
+}
+VIDEO_SUFFIXES = {
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/webm": ".webm",
+    "video/3gpp": ".3gp",
+    "video/x-matroska": ".mkv",
 }
 MEDIA_MARKDOWN = re.compile(r"^\s*!\[(?P<caption>[^\]]*)\]\((?P<path>[^)]+)\)\s*$")
 MARKDOWN = MarkdownIt("commonmark").enable("table")
@@ -347,6 +355,51 @@ def _document_message(message: Message) -> DocumentMessage | None:
     )
 
 
+def _size_text(size_bytes: int) -> str:
+    size_mb = size_bytes / (1024 * 1024)
+    return f"{size_mb:.1f}mb" if size_mb >= MIN_SIZE_MB_LABEL else f"{size_bytes} bytes"
+
+
+def _video_message(message: Message) -> VideoMessage | None:
+    if message.HasField("videoMessage"):
+        return message.videoMessage
+    if message.HasField("ptvMessage"):
+        return message.ptvMessage
+    return None
+
+
+async def save_video_attachment(  # noqa: PLR0913
+    client: NewAClient,
+    message: Message,
+    *,
+    video: VideoMessage,
+    workspace: Path,
+    message_id: str,
+    user_text: str = "",
+) -> str:
+    mimetype = (
+        str(getattr(video, "mimetype", "") or "").split(";", 1)[0].strip().lower()
+    )
+    suffix = (
+        VIDEO_SUFFIXES.get(mimetype) or mimetypes.guess_extension(mimetype) or ".mp4"
+    )
+    path = await save_attachment_file(
+        client,
+        message,
+        workspace / WHATSAPP_MEDIA_DIR / f"{message_id.replace('/', '_')}{suffix}",
+        missing_message="WhatsApp video download returned no data",
+    )
+    relative_path = path.relative_to(workspace).as_posix()
+    size_bytes = int(getattr(video, "fileLength", 0) or path.stat().st_size)
+    seconds = int(getattr(video, "seconds", 0) or 0)
+    duration_text = f" ({seconds}s)" if seconds else ""
+    note = (
+        f"User has sent a video named {relative_path} "
+        f"of {_size_text(size_bytes)}{duration_text}."
+    )
+    return f"{user_text}\n\n{note}" if user_text else note
+
+
 async def save_document_attachment(  # noqa: PLR0913
     client: NewAClient,
     message: Message,
@@ -372,13 +425,12 @@ async def save_document_attachment(  # noqa: PLR0913
     )
     relative_path = path.relative_to(workspace).as_posix()
     size_bytes = int(getattr(document, "fileLength", 0) or path.stat().st_size)
-    size_mb = size_bytes / (1024 * 1024)
     page_count = int(getattr(document, "pageCount", 0) or 0)
     page_text = f" ({page_count} pages)" if page_count else ""
-    size_text = (
-        f"{size_mb:.1f}mb" if size_mb >= MIN_SIZE_MB_LABEL else f"{size_bytes} bytes"
+    note = (
+        f"User has sent a file named {relative_path} "
+        f"of {_size_text(size_bytes)}{page_text}."
     )
-    note = f"User has sent a file named {relative_path} of {size_text}{page_text}."
     return f"{user_text}\n\n{note}" if user_text else note
 
 
@@ -644,6 +696,8 @@ def _message_text(message: Any) -> str:
         text = message.extendedTextMessage.text
     if not text and message.HasField("imageMessage"):
         text = message.imageMessage.caption
+    if not text and (video := _video_message(message)) is not None:
+        text = str(getattr(video, "caption", "") or "")
     if not text and (document := _document_message(message)) is not None:
         text = str(getattr(document, "caption", "") or "")
     if not text and message.HasField("locationMessage"):
@@ -666,6 +720,8 @@ def _message_context_info(message: Message) -> ContextInfo | None:
     for field_name in (
         "extendedTextMessage",
         "imageMessage",
+        "videoMessage",
+        "ptvMessage",
         "audioMessage",
         "albumMessage",
         "documentMessage",
@@ -1099,12 +1155,14 @@ async def get_turn_locked(  # noqa: C901, PLR0911, PLR0912, PLR0915
     workspace = Path((await get_messages(session))["workspace"])
     audio = get_audio(event)
     image_message = message.HasField("imageMessage")
+    video = _video_message(message)
     document = _document_message(message)
     expected_images, album_id = _album_id(message, message_id)
     if (
         not user_text
         and audio is None
         and not image_message
+        and video is None
         and document is None
         and not album_id
     ):
@@ -1120,6 +1178,16 @@ async def get_turn_locked(  # noqa: C901, PLR0911, PLR0912, PLR0915
         if not user_text:
             return None
 
+    if video is not None:
+        user_text = await save_video_attachment(
+            client,
+            message,
+            video=video,
+            workspace=workspace,
+            message_id=message_id,
+            user_text=user_text,
+        )
+
     if document is not None:
         user_text = await save_document_attachment(
             client,
@@ -1131,26 +1199,27 @@ async def get_turn_locked(  # noqa: C901, PLR0911, PLR0912, PLR0915
         )
 
     prompt = _turn_prompt(user_text, event)
-    album_turn, handled_album = await _handle_album_event(
-        client,
-        pending_albums=pending_albums,
-        current_album_id=album_id,
-        expected_images=expected_images,
-        chat_jid=chat_jid,
-        image_message=image_message,
-        prompt=prompt,
-        workspace=workspace,
-        event=event,
-    )
-    if handled_album:
-        if album_turn is not None:
-            logger.info(
-                "Received message from %s in %s: %s",
-                sender_jid,
-                chat_jid,
-                album_turn["prompt"],
-            )
-        return album_turn
+    if video is None:
+        album_turn, handled_album = await _handle_album_event(
+            client,
+            pending_albums=pending_albums,
+            current_album_id=album_id,
+            expected_images=expected_images,
+            chat_jid=chat_jid,
+            image_message=image_message,
+            prompt=prompt,
+            workspace=workspace,
+            event=event,
+        )
+        if handled_album:
+            if album_turn is not None:
+                logger.info(
+                    "Received message from %s in %s: %s",
+                    sender_jid,
+                    chat_jid,
+                    album_turn["prompt"],
+                )
+            return album_turn
 
     attachments = (
         [
