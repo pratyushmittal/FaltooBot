@@ -2,6 +2,14 @@
 
 All notable changes to `faltoobot` will be documented in this file.
 
+## 7.8.1 — 2026-12-14
+
+### Fixed
+- WhatsApp video messages and video notes are no longer silently ignored; they are downloaded to the session workspace and passed to the assistant with their caption, file path, size, and duration.
+
+### Changed
+- Upgraded the `openai` SDK to `3.68.0`.
+
 ## 7.8.0 — 2026-12-08
 
 ### Fixed
