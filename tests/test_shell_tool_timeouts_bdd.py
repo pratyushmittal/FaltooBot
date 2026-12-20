@@ -60,3 +60,17 @@ def python_hangs(ctx: dict[str, Any]) -> None:
 def timed_out_output_kept(ctx: dict[str, Any]) -> None:
     assert ctx["result"]["timed_out"]
     assert ctx["result"]["stdout"] == "started\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+def test_timeout_stops_background_writes(tmp_path: Path) -> None:
+    import time
+
+    result = json.loads(
+        run_shell_call_in_workspace(
+            str(tmp_path), "echo started; (sleep 1; touch late) & wait", 500
+        )
+    )
+    assert result["timed_out"] and "started" in result["stdout"]
+    time.sleep(1.1)
+    assert not (tmp_path / "late").exists()
