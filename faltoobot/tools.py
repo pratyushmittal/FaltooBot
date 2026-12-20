@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import subprocess
 from collections.abc import Awaitable
 from collections.abc import Callable
@@ -100,17 +101,27 @@ def run_shell_call_in_workspace(
     timeout_ms: int,
 ) -> str:
     try:
-        process = subprocess.run(
+        with subprocess.Popen(
             ["/bin/bash", "-lc", command],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
             # comment: headless faltoochat has a piped stdin; `rg pattern` would search it
             # instead of the workspace and hang until the timeout.
             stdin=subprocess.DEVNULL,
             text=False,
-            timeout=timeout_ms / 1000,
             cwd=workspace,
             env=_tool_env(),
-        )
+        ) as process:
+            try:
+                stdout, stderr = process.communicate(timeout=timeout_ms / 1000)
+            except BaseException:
+                # Killing only bash leaves pipelines and background writers running.
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except OSError:
+                    process.kill()
+                raise
     except subprocess.TimeoutExpired as exc:
         result = {
             "stdout": _clipped_text(exc.stdout),
@@ -127,8 +138,8 @@ def run_shell_call_in_workspace(
         }
     else:
         result = {
-            "stdout": _clipped_text(process.stdout),
-            "stderr": _clipped_text(process.stderr),
+            "stdout": _clipped_text(stdout),
+            "stderr": _clipped_text(stderr),
             "exit_code": process.returncode,
             "timed_out": False,
         }
