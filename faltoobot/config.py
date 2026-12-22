@@ -1,7 +1,7 @@
 import json
 import os
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
 from pathlib import Path
@@ -13,6 +13,15 @@ TRANSCRIPTION_MODEL_OPTIONS = ("gpt-4o-mini-transcribe", "gpt-4o-transcribe")
 THINKING_OPTIONS = ("none", "minimal", "low", "medium", "high", "xhigh")
 DEFAULT_THINKING = "high"
 GEMINI_MODEL = "gemini-3.1-flash-image-preview"
+
+
+@dataclass(slots=True)
+class MCPServerConfig:
+    name: str
+    url: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
+    oauth: bool = False
+    enabled: bool = True
 
 
 @dataclass(slots=True)
@@ -40,6 +49,7 @@ class Config:
     google_places_api_key: str = ""
     openai_websocket: bool = False
     openrouter_api_key: str = ""
+    mcp_servers: dict[str, MCPServerConfig] = field(default_factory=dict)
 
 
 def app_root() -> Path:
@@ -67,7 +77,32 @@ def default_config() -> dict[str, dict[str, Any]]:
             "allowed_chats": [],
             "bot_name": "Faltoo",
         },
+        "mcp": {},
     }
+
+
+def _as_str_dict(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(k): str(v)
+        for k, v in value.items()
+        if isinstance(k, str) and isinstance(v, str)
+    }
+
+
+def _merge_mcp_config(value: Any) -> dict[str, dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    for name, raw in as_dict(value).items():
+        if not isinstance(name, str) or not name.strip() or not isinstance(raw, dict):
+            continue
+        merged[name.strip()] = {
+            "url": as_str(raw.get("url"), ""),
+            "headers": _as_str_dict(raw.get("headers")),
+            "oauth": as_bool(raw.get("oauth"), False),
+            "enabled": as_bool(raw.get("enabled"), True),
+        }
+    return merged
 
 
 def merge_config(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -120,6 +155,7 @@ def merge_config(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "allowed_chats": sorted(as_chat_set(bot.get("allowed_chats"))),
             "bot_name": as_str(bot.get("bot_name"), defaults["bot"]["bot_name"]),
         },
+        "mcp": _merge_mcp_config(data.get("mcp")),
     }
 
 
@@ -145,6 +181,26 @@ def load_toml(path: Path) -> dict[str, Any]:
 
 def quote(value: str) -> str:
     return json.dumps(value)
+
+
+def _render_mcp_server(name: str, server: dict[str, Any]) -> list[str]:
+    is_bare_key = bool(name) and all(
+        char.isascii() and (char.isalnum() or char in "_-") for char in name
+    )
+    section = name if is_bare_key else quote(name)
+    lines = ["", f"[mcp.{section}]"]
+    if server["url"]:
+        lines.append(f"url = {quote(server['url'])}")
+    if server["headers"]:
+        pairs = ", ".join(
+            f"{quote(k)} = {quote(v)}" for k, v in server["headers"].items()
+        )
+        lines.append(f"headers = {{ {pairs} }}")
+    if server["oauth"]:
+        lines.append("oauth = true")
+    if not server["enabled"]:
+        lines.append("enabled = false")
+    return lines
 
 
 def render_config(data: dict[str, dict[str, Any]]) -> str:
@@ -199,6 +255,11 @@ def render_config(data: dict[str, dict[str, Any]]) -> str:
             f"allow_group_chats = [{allowed_group}]",
             f"allowed_chats = [{allowed}]",
             f"bot_name = {quote(str(bot['bot_name']))}",
+            *[
+                line
+                for name, server in as_dict(data.get("mcp")).items()
+                for line in _render_mcp_server(name, server)
+            ],
             "",
         ]
     )
@@ -302,13 +363,19 @@ def build_config() -> Config:
         openai_websocket=bool(openai["websocket"]),
         openrouter_api_key=str(openrouter["api_key"])
         or os.environ.get("OPENROUTER_API_KEY", ""),
+        mcp_servers={
+            name: MCPServerConfig(name=name, **server)
+            for name, server in as_dict(data.get("mcp")).items()
+        },
     )
 
 
 def _render_config_status_value(key: str, value: Any) -> str | bool | list[str]:
     if isinstance(value, str):
         rendered = value.strip()
-        if (key.endswith("_api_key") or key.endswith("_oauth")) and rendered:
+        if (
+            key.endswith("_api_key") or key.endswith("_oauth") or "_headers_" in key
+        ) and rendered:
             return "<set>"
         return rendered
     if isinstance(value, list):

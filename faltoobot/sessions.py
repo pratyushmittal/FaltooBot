@@ -42,6 +42,7 @@ from faltoobot.images import (
     upload_attachment,
 )
 from faltoobot.instructions import get_system_instructions
+from faltoobot.mcp import get_mcp_tools
 from faltoobot.openai_auth import inlines_uploads, uses_chatgpt_oauth, uses_openrouter
 from faltoobot.prompts.coding_agent import DEVELOPER_PROMPT
 from faltoobot.skills import get_load_skill_tool
@@ -612,6 +613,7 @@ def _session_tools(messages_json: MessagesJson, config: Config) -> list[Tool]:
     if uses_chatgpt_oauth(config):
         # comment: hosted image_generation is skipped for Codex OAuth in `_cloud_tools`.
         tools.append(get_generate_image_tool(workspace))
+    tools.extend(get_mcp_tools(config))
     return tools
 
 

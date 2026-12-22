@@ -592,6 +592,34 @@ def run_notify_command(args: argparse.Namespace) -> str:
     return notification_id
 
 
+def run_mcp_login_command(server_name: str, config: Config | None = None) -> list[str]:
+    # comment: lazy import keeps heavy `mcp` dependencies out of normal CLI startup.
+    from faltoobot.mcp import format_mcp_error, login_mcp_server, mcp_auth_file
+
+    cfg = config or build_config()
+    server = cfg.mcp_servers.get(server_name)
+    if server is None:
+        configured = ", ".join(sorted(cfg.mcp_servers)) or "none"
+        raise SystemExit(
+            f"Unknown MCP server {server_name!r}. Configured servers: {configured}. "
+            f"Add [mcp.{server_name}] in {cfg.config_file}."
+        )
+    try:
+        tools = asyncio.run(login_mcp_server(server, root=cfg.root, console=console))
+    except Exception as exc:
+        raise SystemExit(f"MCP login failed: {format_mcp_error(exc)}") from exc
+    if (
+        not server.oauth
+        and cfg.config_file.exists()
+        and mcp_auth_file(cfg.root, server_name).exists()
+    ):
+        data = merge_config(load_toml(cfg.config_file))
+        if server_name in data["mcp"]:
+            data["mcp"][server_name]["oauth"] = True
+            cfg.config_file.write_text(render_config(data), encoding="utf-8")
+    return tools
+
+
 def parse_args() -> argparse.Namespace:
     # comment: keep the service entrypoint hidden from public help while still accepting it.
     if sys.argv[1:2] == [SERVICE_COMMAND]:
@@ -606,7 +634,7 @@ def parse_args() -> argparse.Namespace:
     sub = parser.add_subparsers(
         dest="command",
         required=True,
-        metavar="{update,whatsapp,whatsapp-login,logs,browser,notify,codex-login}",
+        metavar="{update,whatsapp,whatsapp-login,logs,browser,notify,codex-login,mcp-login}",
     )
 
     sub.add_parser(
@@ -634,6 +662,8 @@ def parse_args() -> argparse.Namespace:
         help="identifier explaining why this notification was sent",
     )
     sub.add_parser("codex-login", help="sign in to Codex / ChatGPT OAuth")
+    mcp_login = sub.add_parser("mcp-login", help="sign in to an OAuth MCP server")
+    mcp_login.add_argument("server", help="MCP server name from [mcp.<name>]")
     return parser.parse_args()
 
 
@@ -656,6 +686,8 @@ def handle_command(args: argparse.Namespace, config: Config | None = None) -> No
         run_notify_command(args)
     elif args.command == "codex-login":
         run_openai_login(console)
+    elif args.command == "mcp-login":
+        run_mcp_login_command(args.server, config)
     else:
         # comment: argparse keeps this unreachable unless the command table changes unexpectedly.
         raise SystemExit(f"unknown command: {args.command}")
