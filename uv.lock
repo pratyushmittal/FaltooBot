@@ -380,7 +380,7 @@ requires-dist = [
     { name = "certifi", specifier = ">=2026.4.22" },
     { name = "google-genai", specifier = ">=1.73.1" },
     { name = "markdown-it-py", specifier = ">=4.2.0" },
-    { name = "neonize", specifier = "==0.9.0" },
+    { name = "neonize", specifier = "==0.13.0" },
     { name = "openai", specifier = ">=2.32.0" },
     { name = "pillow", specifier = ">=12.2.0" },
     { name = "playwright", specifier = ">=1.58.0" },
@@ -825,7 +825,7 @@ wheels = [
 
 [[package]]
 name = "neonize"
-version = "0.9.0"
+version = "0.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -842,15 +842,15 @@ dependencies = [
     { name = "tqdm" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7f/0f/13b1478035432886f5d9a7d7e68ce93404aa64d106b51420447dbfd355c6/neonize-0.9.0-py310-none-macosx_12_0_arm64.whl", hash = "sha256:051202d3ac75005d7263a6a8c5f22e8f439b4bf0215ed4ece1e7dc10189410dc", size = 6459266, upload-time = "2026-11-02T06:11:19.223Z" },
-    { url = "https://files.pythonhosted.org/packages/83/89/a6e2b29784be93e6526c717fb5e44998423b40b6903a4c400f324915a9e3/neonize-0.9.0-py310-none-macosx_12_0_x86_64.whl", hash = "sha256:9055426f5bb52af6f5cf57b6069fb9115037656c98006ec7acd878cd95d5cd87", size = 6892327, upload-time = "2026-11-02T06:11:21.051Z" },
-    { url = "https://files.pythonhosted.org/packages/87/a6/f828222edb8540ccd3773883367aece8b64e6fe0efd8cde78600f61cbaf5/neonize-0.9.0-py310-none-manylinux2014_aarch64.whl", hash = "sha256:6c66b585e4b08a7fbf220a5d6d8e195092bc8b7e6c7f6cebd7bf6cdb170e31c1", size = 6681123, upload-time = "2026-11-02T06:11:22.881Z" },
-    { url = "https://files.pythonhosted.org/packages/6c/0d/eade76909ac91888cc16b4c5c88b5476fcfdd68780fb2c2b137b45091e66/neonize-0.9.0-py310-none-manylinux2014_i686.whl", hash = "sha256:d2dd57f82c12ad5f9957b4ec3e03625e97ba3d1d876a1b504948347fa850520c", size = 9744446, upload-time = "2026-11-02T06:11:24.253Z" },
-    { url = "https://files.pythonhosted.org/packages/6a/55/4963fc7dd329d36f9ae009b1993d264caea9a2cf3acf95e1ad0809aec588/neonize-0.9.0-py310-none-manylinux2014_s390x.whl", hash = "sha256:33902cecbc69336ccb33c32a02959d1c104efd1d625d2063a9560212455a8f66", size = 7174889, upload-time = "2026-11-02T06:11:26.216Z" },
-    { url = "https://files.pythonhosted.org/packages/96/54/5a17d0f2e7878f592cf0aa3722b355cb1657fe6a48c75ecb3b4ad5915c60/neonize-0.9.0-py310-none-manylinux2014_x86_64.whl", hash = "sha256:392fa3bde8be037de6d818a17481bbb83d29b7ea8bd4c1464ac99a485177093e", size = 7191313, upload-time = "2026-11-02T06:11:27.938Z" },
-    { url = "https://files.pythonhosted.org/packages/a5/ef/aaec2835742cdaa817c4358b2139041400b157e94ec411ad842e087c3f63/neonize-0.9.0-py310-none-win32.whl", hash = "sha256:1625b241458a1fbde355feb2e1df4ac8c57e32c5a1e0a969e0780871355efbf2", size = 7035717, upload-time = "2026-11-02T06:11:29.238Z" },
-    { url = "https://files.pythonhosted.org/packages/1a/91/83f42966f7f7bb6b444afc4d0fb11a74684bf71e5c708ece8de1e43d7c63/neonize-0.9.0-py310-none-win_amd64.whl", hash = "sha256:49aefd0d1713918eca29037c34198591e0ce009dd8409a01d07f523732221087", size = 7113633, upload-time = "2026-11-02T06:11:30.709Z" },
-    { url = "https://files.pythonhosted.org/packages/86/8f/201d09adb3030660e7c003d46dbb9cb847175fbe9cc761aea9d92877cb89/neonize-0.9.0-py310-none-win_arm64.whl", hash = "sha256:886352c164fd5c204e689699f94946ce01d0afc128b9f3a92b40b173e1c7e045", size = 6475098, upload-time = "2026-11-02T06:11:32.091Z" },
+    { url = "https://files.pythonhosted.org/packages/65/f1/810bcb604aabcc7bdcd6495cc6f5067b43efa73e9119489d1cf04475609e/neonize-0.13.0-py310-none-macosx_12_0_arm64.whl", hash = "sha256:72a77b8337ff3d43326378891fcda9cba41497e1bf8ca08623b448dab32a0964", size = 6931514, upload-time = "2026-12-21T17:15:16.374Z" },
+    { url = "https://files.pythonhosted.org/packages/c3/22/0d3ada1158a9d22f593363f9adb0119b6d24452c4662a77f19dca3690044/neonize-0.13.0-py310-none-macosx_12_0_x86_64.whl", hash = "sha256:2187e5ebd8ef4e456acb5d92e71a7c22087d7b51788561cccd4721ff82b77090", size = 7421057, upload-time = "2026-12-21T17:15:18.532Z" },
+    { url = "https://files.pythonhosted.org/packages/03/37/b6978b4b18460a248ee67ae15b74095cd2d2a5d2f39e891cd5fa88e5b099/neonize-0.13.0-py310-none-manylinux2014_aarch64.whl", hash = "sha256:03a6dd28ea0736693855b7dfb6a40db0b52879f00baeec391881c4c71c2e83be", size = 7156133, upload-time = "2026-12-21T17:15:20.191Z" },
+    { url = "https://files.pythonhosted.org/packages/cc/4c/b3e35209373d0579602c9c45e4c20b9e42500ba85a6aee4bdb18e272246c/neonize-0.13.0-py310-none-manylinux2014_i686.whl", hash = "sha256:3a6e41ff4e18b939ea084b1f2ece7e8d859d310c2ff27cde9023f8d8d94e8e7a", size = 10260634, upload-time = "2026-12-21T17:15:22.151Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/44/4d7be6e8808a9801f9a6d002c96837f14e01e327e1d631ba51df11edd46d/neonize-0.13.0-py310-none-manylinux2014_s390x.whl", hash = "sha256:0cc88ed21181e6a476e0efb406c218fbb3c4efb5d547453d33d241cfb402d8c1", size = 7699280, upload-time = "2026-12-21T17:15:24.507Z" },
+    { url = "https://files.pythonhosted.org/packages/87/2e/671e3627cb770326316ad0a4ccd5c4693f659f7c58a518b8f9484c4d6864/neonize-0.13.0-py310-none-manylinux2014_x86_64.whl", hash = "sha256:b24e3003e5bc04ea85184c163ea89805c5e2695bb076c3f730a686245ed66048", size = 7730281, upload-time = "2026-12-21T17:15:26.226Z" },
+    { url = "https://files.pythonhosted.org/packages/24/92/06ce92fdf8f899b3c43639b83a77c8bd30af8d1cf605755667122d82aef2/neonize-0.13.0-py310-none-win32.whl", hash = "sha256:0aaf297c8b5b4e5f488b8da55942dadc9895b0b942c8a759edb5d2c5dbab0571", size = 7534977, upload-time = "2026-12-21T17:15:28.276Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/0a/d5beb4901da678f8edd1e5dbd8747f83f3fcc30b3bbe9529945e522ca0a5/neonize-0.13.0-py310-none-win_amd64.whl", hash = "sha256:81a2b31e8ebc64633de9110a81d6b2d0f6bbdf9c3677e04170e4131128106f12", size = 7655784, upload-time = "2026-12-21T17:15:30.006Z" },
+    { url = "https://files.pythonhosted.org/packages/76/7b/7f0b0ca58eeb6aeb8302e77d740d03942ca3648bad5fdea7efd2069a1e05/neonize-0.13.0-py310-none-win_arm64.whl", hash = "sha256:2c2fedd94af4b56ad2b95d2747844392e06d446079c4b84a0141008d42e6f2db", size = 6951284, upload-time = "2026-12-21T17:15:31.673Z" },
 ]
 
 [[package]]
@@ -1067,17 +1067,17 @@ wheels = [
 
 [[package]]
 name = "protobuf"
-version = "7.35.0"
+version = "7.37.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/60/fd/5b1491d9e4b586d621c54f4c36b888714164b6875f8d6afa3f9072906a51/protobuf-7.35.0.tar.gz", hash = "sha256:a2efd84605f41e559f1881b0912b44099d0a2ac9bf46b3474823f10fb393b0e6", size = 458677, upload-time = "2026-05-19T23:02:29.197Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/09/7c/fce343fae4aba7b09f027d29c98eb005dc464f7ba12eb3b6b43187c3a178/protobuf-7.37.1.tar.gz", hash = "sha256:31850dc4fd9169be656bcf8f02821cf58f952e50470e5d528490e07d0cdf6019", size = 542364, upload-time = "2026-12-18T21:01:35.325Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/83/ee/93d06e358a4aa32280b00e722d3ea0a1f25fc3cc5778d80581c9cca2c10e/protobuf-7.35.0-cp310-abi3-macosx_10_9_universal2.whl", hash = "sha256:66be6c513931c794fa92c080ffee41671390da3d79da219cf9c0c0907f035dda", size = 433225, upload-time = "2026-05-19T23:02:19.884Z" },
-    { url = "https://files.pythonhosted.org/packages/8b/39/1c76c2da93f3c507e958e0aecee2391cc44d4625de6c728bbc555195b5a8/protobuf-7.35.0-cp310-abi3-manylinux2014_aarch64.whl", hash = "sha256:fcbe42a4ac09d3ec9c987ddfcd956afd0b15f1ff613bd8371bde9405ffd5c8e5", size = 328847, upload-time = "2026-05-19T23:02:22.3Z" },
-    { url = "https://files.pythonhosted.org/packages/91/1a/39f7ce90a238c1a987a4d81ec26379e02ca0aff367de68e4a1fa474215b9/protobuf-7.35.0-cp310-abi3-manylinux2014_s390x.whl", hash = "sha256:4cbf5cc286130e06a6c9bbefac442431173906dfcc979712183d4adcc01b37ee", size = 344030, upload-time = "2026-05-19T23:02:23.591Z" },
-    { url = "https://files.pythonhosted.org/packages/70/5b/6baf9008817964454055ff3fe65f1de0b5f1e26c80c82f7fb108b7cd4ea3/protobuf-7.35.0-cp310-abi3-manylinux2014_x86_64.whl", hash = "sha256:6c0f98f10c8a05ea30f8993dfef2de093d27b490fdae78bb60c8343795d55011", size = 327130, upload-time = "2026-05-19T23:02:24.637Z" },
-    { url = "https://files.pythonhosted.org/packages/8e/e5/e46adb0badc388bfb84877a5f9f026aff63f60e611016cf64dbe77e05446/protobuf-7.35.0-cp310-abi3-win32.whl", hash = "sha256:4c4617b83ade0e279d1d2bfe04025a1adb87f9ed657de038620dc0ff959357f6", size = 428946, upload-time = "2026-05-19T23:02:25.741Z" },
-    { url = "https://files.pythonhosted.org/packages/a7/ab/547fbd9e16d879dd13c167478f8ae0a83a428008ca07a5e06acdc23ad473/protobuf-7.35.0-cp310-abi3-win_amd64.whl", hash = "sha256:f05bcadf9a2a6b8dda047007075135fb7d08c73d9177aabc067e1be46881a201", size = 439996, upload-time = "2026-05-19T23:02:26.808Z" },
-    { url = "https://files.pythonhosted.org/packages/b8/ef/50433d346c56657a70d27f156c7b349ac59a068b01de4eb796e747eecc43/protobuf-7.35.0-py3-none-any.whl", hash = "sha256:c13f325cf242bad135c350629eeb5d54b24228eb472fb3e2e9ebbd4c5dc20ca0", size = 171659, upload-time = "2026-05-19T23:02:27.842Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/5e/92e4f253cdc5a3c5ff1ddddef8342294480e75d7fd36cf3b0329ee21fa67/protobuf-7.37.1-cp310-abi3-macosx_10_9_universal2.whl", hash = "sha256:e68478a816f168492354ee05fea56fd114ecf3d19014a9e8bd2afb15ecb82713", size = 486514, upload-time = "2026-12-18T21:01:26.117Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/b6/abbc80fa6221c7fd927a65eb7b2e1b2796532f0f275f9af2a43f9dcef36c/protobuf-7.37.1-cp310-abi3-manylinux2014_aarch64.whl", hash = "sha256:c494ba8431716cae99d878cf5c7bacb778e4037b0da3c9b060e93e799705801b", size = 359446, upload-time = "2026-12-18T21:01:28.398Z" },
+    { url = "https://files.pythonhosted.org/packages/9a/33/a2787776bf762e965670a3545bd05fda2ae98a0e054ff89c83c1752ee779/protobuf-7.37.1-cp310-abi3-manylinux2014_s390x.whl", hash = "sha256:df4e4918134e239a426cc4299403cb00c1ea09675929037f54b7505728307b9e", size = 377679, upload-time = "2026-12-18T21:01:29.475Z" },
+    { url = "https://files.pythonhosted.org/packages/75/4d/b7a3fe939b2401acba4492e7b19881c001cc3de7a2e500147cb7832b880c/protobuf-7.37.1-cp310-abi3-manylinux2014_x86_64.whl", hash = "sha256:bd78ca54d30a0569dafd4230d20891906145c06a98343e83bf71b186fca81417", size = 360691, upload-time = "2026-12-18T21:01:30.749Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/04/6cc16162d2d5eb6ad480bb94d41056db3aae16f89929ae846e05c4f6f536/protobuf-7.37.1-cp310-abi3-win32.whl", hash = "sha256:f2451de396a6af66a83f30ee5fdbbe45bd3d1e85f5c3b56b30715140560e5a5e", size = 459864, upload-time = "2026-12-18T21:01:31.807Z" },
+    { url = "https://files.pythonhosted.org/packages/42/58/ad17a11e101083565f338e9d21aa31bff4a10a81cbfec25f3dc6153bee11/protobuf-7.37.1-cp310-abi3-win_amd64.whl", hash = "sha256:95e9203bdda228df098d4edee78602d00d31939189cddebd488e2c3990834cc8", size = 473735, upload-time = "2026-12-18T21:01:33.124Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/bc/b6e53029e29a62f5c1d0390027f4e05232454fa94a4dc888e99aaa7d78ae/protobuf-7.37.1-py3-none-any.whl", hash = "sha256:4bd055200f6efc2ce1a7bdfc73c9849092b2c12b3a3f6be4d39cc1d1c4a7331d", size = 181457, upload-time = "2026-12-18T21:01:34.288Z" },
 ]
 
 [[package]]
