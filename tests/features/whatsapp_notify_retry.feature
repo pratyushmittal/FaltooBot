@@ -11,3 +11,8 @@ Feature: WhatsApp notification batching and retry on disconnect
     When the notification poller attempts delivery and then reconnects
     Then WhatsApp was marked disconnected after the failed send
     And the reply is sent once without calling the model again
+
+  Scenario: Slash commands preserve pending notifications for later delivery
+    Given a chat has a pending notification waiting to be delivered
+    When a status slash command runs on that chat
+    Then the chat remains marked for pending notification delivery

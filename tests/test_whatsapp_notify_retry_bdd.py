@@ -28,6 +28,9 @@ class _FlakyWhatsAppClient:
             raise RuntimeError("failed to send message node: websocket not connected")
         self.sent.append(text)
 
+    async def reply_message(self, text: str, _event: object, **_kwargs: object) -> None:
+        self.sent.append(text)
+
 
 def _config(tmp_path: Path) -> Config:
     home = tmp_path / "home"
@@ -227,3 +230,60 @@ def stashed_reply_sent_once(notify_ctx: dict[str, Any]) -> None:
     assert notify_queue.claim_notifications(lambda _item: True) == []
     assert not whatsapp_app.unsent_replies
     assert not whatsapp_app.pending_notification_chats
+
+
+@given("a chat has a pending notification waiting to be delivered")
+def chat_has_pending_notification(notify_ctx: dict[str, Any]) -> None:
+    whatsapp_app.pending_notification_chats.add("123@lid")
+    notify_ctx["chat_key"] = "123@lid"
+
+
+@when("a status slash command runs on that chat")
+def run_status_slash_command(
+    notify_ctx: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from neonize.utils.jid import build_jid
+
+    client = cast(_FlakyWhatsAppClient, notify_ctx["client"])
+    client.connected = True
+    monkeypatch.setattr(
+        runtime.group_approvals,
+        "handle_command",
+        lambda *_args, **_kwargs: asyncio.sleep(0, result=False),
+    )
+    jid = build_jid("123", "lid")
+    empty_jid = build_jid("", "")
+    event = SimpleNamespace(
+        Info=SimpleNamespace(
+            MessageSource=SimpleNamespace(
+                Chat=jid,
+                Sender=jid,
+                SenderAlt=empty_jid,
+                RecipientAlt=empty_jid,
+                IsGroup=False,
+            )
+        )
+    )
+    turn: runtime.Turn = {
+        "event": cast(Any, event),
+        "chat": jid,
+        "message_ids": [],
+        "prompt": "/status",
+        "quoted_message_text": "",
+        "attachments": [],
+        "audio": None,
+    }
+    asyncio.run(
+        whatsapp_app._handle_debounce_timer(
+            cast(NewAClient, client),
+            chat_key="123@lid",
+            turn=turn,
+        )
+    )
+
+
+@then("the chat remains marked for pending notification delivery")
+def chat_remains_pending(notify_ctx: dict[str, Any]) -> None:
+    assert "123@lid" in whatsapp_app.pending_notification_chats

@@ -239,6 +239,14 @@ async def _on_pair_status(_: NewAClient, event: PairStatusEv) -> None:
     logger.info("Pair status: %s", event.Status)
 
 
+def _clears_pending_notifications(turn: runtime.Turn) -> bool:
+    """Return True if handling this turn consumes or resets pending notifications (unlike read-only slash commands)."""
+    if turn["event"] is None or turn["attachments"]:
+        return True
+    command = runtime.get_slash_command(turn["prompt"])
+    return not command or command == "/reset"
+
+
 async def _handle_debounce_timer(
     current_client: NewAClient,
     *,
@@ -262,7 +270,8 @@ async def _handle_debounce_timer(
                 logger.warning("WhatsApp send failed on disconnected socket: %s", exc)
                 return
             raise
-        pending_notification_chats.discard(chat_key)
+        if _clears_pending_notifications(turn):
+            pending_notification_chats.discard(chat_key)
 
 
 async def _handle_message(current_client: NewAClient, event: MessageEv) -> None:
