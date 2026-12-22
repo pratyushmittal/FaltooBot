@@ -289,11 +289,24 @@ R = TypeVar("R")
 def to_thread(
     func: Callable[P, R],
 ) -> Callable[P, Coroutine[Any, Any, R]]:
-    """Run a blocking function in a worker thread so it does not stall the event loop."""
+    """Run a blocking function in a worker thread, finishing before propagating cancellation."""
 
     @wraps(func)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        return await asyncio.to_thread(func, *args, **kwargs)
+        task = asyncio.create_task(asyncio.to_thread(func, *args, **kwargs))
+        cancelled: asyncio.CancelledError | None = None
+        # comment: cancelling `asyncio.to_thread` stops awaiting immediately while the worker
+        # thread keeps running. Wait for the thread to finish before re-raising cancellation
+        # so an in-flight disk write cannot outlive the caller's lock and overwrite a newer turn.
+        while True:
+            try:
+                result = await asyncio.shield(task)
+                break
+            except asyncio.CancelledError as exc:
+                cancelled = exc
+        if cancelled is not None:
+            raise cancelled
+        return result
 
     return wrapper
 
