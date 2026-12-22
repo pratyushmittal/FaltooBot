@@ -1,7 +1,6 @@
 """Stateless remote HTTP MCP v2 client, lazy meta-tools, and OAuth 2.1 login."""
 
 import asyncio
-import hashlib
 import json
 import os
 import re
@@ -86,8 +85,7 @@ def _safe_name(value: str) -> str:
 
 
 def mcp_auth_file(root: Path, server_name: str) -> Path:
-    digest = hashlib.sha256(server_name.encode("utf-8")).hexdigest()[:12]
-    return root / MCP_AUTH_DIR / f"{_safe_name(server_name)}-{digest}.json"
+    return root / MCP_AUTH_DIR / f"{_safe_name(server_name)}.json"
 
 
 def _write_secret_json(path: Path, payload: dict[str, Any]) -> None:

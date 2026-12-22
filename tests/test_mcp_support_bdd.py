@@ -322,13 +322,6 @@ def verify_oauth_saved(mcp_ctx: dict[str, Any]) -> None:
     auth_path = mcp_mod.mcp_auth_file(mcp_ctx["root"], "screener")
     assert auth_path.exists()
     assert (auth_path.stat().st_mode & 0o777) == PRIVATE_FILE_MODE
-    assert mcp_mod.mcp_auth_file(
-        mcp_ctx["root"], "work.google"
-    ) != mcp_mod.mcp_auth_file(mcp_ctx["root"], "work_google")
-    assert (
-        mcp_mod.mcp_auth_file(mcp_ctx["root"], "Work").name.lower()
-        != mcp_mod.mcp_auth_file(mcp_ctx["root"], "work").name.lower()
-    )
     reloaded = config_mod.build_config()
     assert reloaded.mcp_servers["screener"].oauth is True
     mcp_ctx["config"] = reloaded
